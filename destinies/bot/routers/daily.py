@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
-
 from aiogram import Bot, Router
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
@@ -11,6 +9,7 @@ from aiogram.types import Message
 
 from destinies.bot.i18n import Translator
 from destinies.bot.routers.play import notify_story_achievements, run_opening
+from destinies.bot.session import DEFAULT_PLAY_CONFIG, PlayConfig, PlaySession
 from destinies.db.repository import Repository
 from destinies.story.daily import daily_challenge
 from destinies.story.engine import StoryEngine
@@ -28,9 +27,10 @@ async def cmd_daily(
     user: User,
     repository: Repository,
     engine: StoryEngine,
-    lock: asyncio.Lock,
+    session: PlaySession,
     bot: Bot,
     state: FSMContext,
+    play_config: PlayConfig = DEFAULT_PLAY_CONFIG,
 ) -> None:
     await state.clear()
     day = utc_date()
@@ -45,7 +45,7 @@ async def cmd_daily(
         await message.answer("\n".join(lines))
         return
 
-    if lock.locked():
+    if session.lock.locked():
         await message.answer(translator.t("still_writing"))
         return
 
@@ -75,8 +75,9 @@ async def cmd_daily(
         setup=setup,
         engine=engine,
         translator=translator,
-        lock=lock,
+        session=session,
         bot=bot,
+        config=play_config,
         preferred=user.preferences.preferred,
         streaming=user.preferences.streaming,
     )

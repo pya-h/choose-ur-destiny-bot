@@ -9,16 +9,18 @@ import time
 from collections.abc import Awaitable, Callable
 
 from aiogram import Bot, F, Router
+from aiogram.exceptions import TelegramAPIError
 from aiogram.filters import Command, StateFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
-from destinies.bot.callbacks import encode
+from destinies.bot.callbacks import decode, encode
 from destinies.bot.i18n import Translator
 from destinies.bot.routers.endings import ending_keyboard, render_ending
+from destinies.bot.session import DEFAULT_PLAY_CONFIG, PlayConfig, PlaySession
 from destinies.bot.streaming import AiogramTransport, StreamingMessage
 from destinies.db.repository import Repository
-from destinies.llm.errors import DAILY_BUDGET_EXCEEDED_MESSAGE, REFUSAL_MESSAGE
+from destinies.llm.errors import DAILY_BUDGET_EXCEEDED_MESSAGE, REFUSAL_MESSAGE, LlmError
 from destinies.llm.parser import MetaStatus
 from destinies.llm.types import StreamEvent, TextDelta
 from destinies.story.achievements import achievement_for, evaluate_achievements, list_with_status
@@ -37,27 +39,7 @@ logger = logging.getLogger(__name__)
 
 router = Router(name="play")
 
-_stream_min_chars = 48
-_stream_interval = 1.2
-
-_cooldown_seconds = 2.0
-_last_action_at: dict[int, float] = {}
-_active: dict[int, asyncio.Task[object]] = {}
-
-
-def configure(
-    *,
-    cooldown_seconds: float | None = None,
-    min_chars: int | None = None,
-    interval: float | None = None,
-) -> None:
-    global _cooldown_seconds, _stream_min_chars, _stream_interval
-    if cooldown_seconds is not None:
-        _cooldown_seconds = cooldown_seconds
-    if min_chars is not None:
-        _stream_min_chars = min_chars
-    if interval is not None:
-        _stream_interval = interval
+_SUGGESTION_LABEL_LENGTH = 60
 
 
 def turn_keyboard(translator: Translator, *, suggestions: bool = True) -> InlineKeyboardMarkup:
@@ -117,8 +99,9 @@ async def run_opening(
     setup: StorySetup,
     engine: StoryEngine,
     translator: Translator,
-    lock: asyncio.Lock,
+    session: PlaySession,
     bot: Bot,
+    config: PlayConfig = DEFAULT_PLAY_CONFIG,
     preferred: ProviderModel | None = None,
     streaming: bool = True,
 ) -> TurnResult | None:
@@ -129,9 +112,10 @@ async def run_opening(
         message,
         run,
         translator=translator,
-        lock=lock,
+        session=session,
         bot=bot,
         user_id=setup.user_id,
+        config=config,
         streaming_enabled=streaming,
     )
 
@@ -141,12 +125,13 @@ async def run_action(
     message: Message,
     story_engine: StoryEngine,
     translator: Translator,
-    lock: asyncio.Lock,
+    session: PlaySession,
     bot: Bot,
     user_id: int,
     action: str,
-    preferred: ProviderModel | None = None,
     story_repository: Repository,
+    config: PlayConfig = DEFAULT_PLAY_CONFIG,
+    preferred: ProviderModel | None = None,
     streaming: bool = True,
 ) -> TurnResult | None:
     story = await story_repository.get_active_story(user_id)
@@ -164,9 +149,10 @@ async def run_action(
         message,
         run,
         translator=translator,
-        lock=lock,
+        session=session,
         bot=bot,
         user_id=user_id,
+        config=config,
         streaming_enabled=streaming,
     )
 
@@ -176,33 +162,41 @@ async def _deliver(
     run: Callable[[EventSink], Awaitable[TurnResult]],
     *,
     translator: Translator,
-    lock: asyncio.Lock,
+    session: PlaySession,
     bot: Bot,
     user_id: int,
+    config: PlayConfig = DEFAULT_PLAY_CONFIG,
     streaming_enabled: bool = True,
 ) -> TurnResult | None:
-    if lock.locked():
+    if session.lock.locked():
         await message.answer(translator.t("still_writing"))
         return None
 
-    async with lock:
+    async with session.lock:
         streaming = StreamingMessage(
             chat_id=message.chat.id,
             transport=AiogramTransport(bot),
-            min_chars=_stream_min_chars,
-            interval=_stream_interval,
+            min_chars=config.stream_min_chars,
+            interval=config.stream_interval_seconds,
             enabled=streaming_enabled,
         )
 
         async def sink(event: StreamEvent) -> None:
-            if isinstance(event, TextDelta):
+            if not isinstance(event, TextDelta):
+                return
+            try:
                 await streaming.feed(event.text)
+            except TelegramAPIError:
+                # a failed preview edit must never cost the player a generated section
+                logger.warning(
+                    "stream preview failed",
+                    extra={"event": "stream_preview_failed", "user_id": user_id},
+                    exc_info=True,
+                )
 
         result: TurnResult | None = None
         footer: str | None = None
-        current = asyncio.current_task()
-        if current is not None:
-            _active[user_id] = current
+        session.active = asyncio.current_task()
         try:
             await streaming.start()
             result = await run(sink)
@@ -220,19 +214,16 @@ async def _deliver(
                     if reason in {None, "", "invalid_action"}
                     else reason
                 )
-            else:
-                footer_parts: list[str] = []
-                if result.answering_model is not None:
-                    footer_parts.append(
-                        translator.t("answering_model", model=str(result.answering_model))
+            elif result.fallback_from is not None and result.answering_model is not None:
+                # the model only matters to the player when it is not the one they expect
+                footer = " ".join(
+                    (
+                        translator.t("answering_model", model=str(result.answering_model)),
+                        translator.t("fallback_from", model=str(result.fallback_from)),
                     )
-                if result.fallback_from is not None:
-                    footer_parts.append(
-                        translator.t("fallback_from", model=str(result.fallback_from))
-                    )
-                footer = " ".join(footer_parts) or None
+                )
         except asyncio.CancelledError:
-            footer = translator.t("error_footer")
+            footer = translator.t("stopped_footer")
             raise
         except Exception:
             logger.exception(
@@ -241,7 +232,7 @@ async def _deliver(
             footer = translator.t("error_footer")
             raise
         finally:
-            _active.pop(user_id, None)
+            session.active = None
             await _finalize_quiet(streaming, footer)
 
         if result.error is not None:
@@ -284,9 +275,10 @@ async def on_action(
     translator: Translator,
     user: User,
     repository: Repository,
-    lock: asyncio.Lock,
+    session: PlaySession,
     engine: StoryEngine,
     bot: Bot,
+    play_config: PlayConfig = DEFAULT_PLAY_CONFIG,
 ) -> None:
     raw = message.text or ""
     if not raw.strip():
@@ -299,30 +291,39 @@ async def on_action(
         return
 
     user_id = user.user_id
-    if lock.locked():
+    if session.lock.locked():
         await message.answer(translator.t("still_writing"))
         return
     now = time.monotonic()
-    last = _last_action_at.get(user_id, 0.0)
-    if _cooldown_seconds and now - last < _cooldown_seconds:
-        await message.answer(translator.t("still_writing"))
+    cooldown = play_config.cooldown_seconds
+    if cooldown and session.last_action_at and now - session.last_action_at < cooldown:
+        await message.answer(translator.t("slow_down"))
         return
-    _last_action_at[user_id] = now
+    session.last_action_at = now
 
     result = await run_action(
         message=message,
         story_engine=engine,
         translator=translator,
-        lock=lock,
+        session=session,
         bot=bot,
         user_id=user_id,
         action=raw.strip(),
-        preferred=user.preferences.preferred,
         story_repository=repository,
+        config=play_config,
+        preferred=user.preferences.preferred,
         streaming=user.preferences.streaming,
     )
     if result is not None and result.persisted:
         await notify_story_achievements(message, translator, repository, user_id, result.story)
+
+
+@router.message(StateFilter(None), ~F.text)
+async def on_non_text(
+    message: Message, translator: Translator, user: User, repository: Repository
+) -> None:
+    if await repository.get_active_story(user.user_id) is not None:
+        await message.answer(translator.t("action_text_only"))
 
 
 @router.callback_query(F.data == encode("turn", "recap"))
@@ -359,13 +360,13 @@ async def on_undo(
     user: User,
     repository: Repository,
     engine: StoryEngine,
-    lock: asyncio.Lock,
+    session: PlaySession,
 ) -> None:
     await callback.answer()
     target = _message_of(callback)
     if target is None:
         return
-    if lock.locked():
+    if session.lock.locked():
         await target.answer(translator.t("still_writing"))
         return
     story = await repository.get_active_story(user.user_id)
@@ -383,9 +384,6 @@ async def on_undo(
     await target.answer(translator.t("undo_done"))
 
 
-_suggestions: dict[int, tuple[str, ...]] = {}
-
-
 @router.callback_query(F.data == encode("turn", "suggest"))
 async def on_suggest(
     callback: CallbackQuery,
@@ -393,33 +391,29 @@ async def on_suggest(
     user: User,
     repository: Repository,
     engine: StoryEngine,
-    lock: asyncio.Lock,
+    session: PlaySession,
 ) -> None:
     await callback.answer()
     target = _message_of(callback)
     if target is None:
         return
-    if lock.locked():
+    if session.lock.locked():
         await target.answer(translator.t("still_writing"))
         return
     story = await repository.get_active_story(user.user_id)
     if story is None:
         await target.answer(translator.t("no_active_story"))
         return
-    try:
-        suggestions = await engine.suggest(story, preferred=user.preferences.preferred)
-    except Exception:
-        logger.exception(
-            "suggest failed", extra={"event": "suggest_error", "user_id": user.user_id}
-        )
-        await target.answer(translator.t("error_generic"))
-        return
+    suggestions = await _suggestions_for(target, translator, engine, user, story)
     if not suggestions:
-        await target.answer(translator.t("error_generic"))
         return
-    _suggestions[user.user_id] = suggestions
+    session.suggestions_story_id = story.id
+    session.suggestions = suggestions
     buttons = [
-        InlineKeyboardButton(text=suggestion[:60], callback_data=encode("suggest_pick", str(index)))
+        InlineKeyboardButton(
+            text=suggestion[:_SUGGESTION_LABEL_LENGTH],
+            callback_data=encode("suggest_pick", story.id, str(index)),
+        )
         for index, suggestion in enumerate(suggestions)
     ]
     await target.answer(
@@ -434,37 +428,38 @@ async def on_suggest_pick(
     translator: Translator,
     user: User,
     repository: Repository,
-    lock: asyncio.Lock,
+    session: PlaySession,
     engine: StoryEngine,
     bot: Bot,
+    play_config: PlayConfig = DEFAULT_PLAY_CONFIG,
 ) -> None:
     await callback.answer()
     target = _message_of(callback)
     if target is None:
         return
-    raw = callback.data or ""
-    value = raw.rsplit(".", 1)[1]
-    try:
-        index = int(value)
-    except ValueError:
+    parsed = decode(callback.data or "")
+    if parsed is None or len(parsed.parts) != 2 or not parsed.parts[1].isdigit():
         await target.answer(translator.t("ns_stale"))
         return
-    suggestions = _suggestions.get(user.user_id, ())
-    if not 0 <= index < len(suggestions):
+    story_id, index = parsed.parts[0], int(parsed.parts[1])
+    active = await repository.get_active_story(user.user_id)
+    suggestions = session.suggestions if session.suggestions_story_id == story_id else ()
+    if active is None or active.id != story_id or not index < len(suggestions):
         await target.answer(translator.t("ns_stale"))
         return
     action = suggestions[index]
-    _suggestions.pop(user.user_id, None)
+    session.suggestions_story_id, session.suggestions = None, ()
     result = await run_action(
         message=target,
         story_engine=engine,
         translator=translator,
-        lock=lock,
+        session=session,
         bot=bot,
         user_id=user.user_id,
         action=action,
-        preferred=user.preferences.preferred,
         story_repository=repository,
+        config=play_config,
+        preferred=user.preferences.preferred,
         streaming=user.preferences.streaming,
     )
     if result is not None and result.persisted:
@@ -477,42 +472,36 @@ async def on_surprise(
     translator: Translator,
     user: User,
     repository: Repository,
-    lock: asyncio.Lock,
+    session: PlaySession,
     engine: StoryEngine,
     bot: Bot,
+    play_config: PlayConfig = DEFAULT_PLAY_CONFIG,
 ) -> None:
     await callback.answer()
     target = _message_of(callback)
     if target is None:
         return
-    if lock.locked():
+    if session.lock.locked():
         await target.answer(translator.t("still_writing"))
         return
     story = await repository.get_active_story(user.user_id)
     if story is None:
         await target.answer(translator.t("no_active_story"))
         return
-    try:
-        suggestions = await engine.suggest(story, preferred=user.preferences.preferred)
-    except Exception:
-        logger.exception(
-            "surprise failed", extra={"event": "suggest_error", "user_id": user.user_id}
-        )
-        await target.answer(translator.t("error_generic"))
-        return
+    suggestions = await _suggestions_for(target, translator, engine, user, story)
     if not suggestions:
-        await target.answer(translator.t("error_generic"))
         return
     result = await run_action(
         message=target,
         story_engine=engine,
         translator=translator,
-        lock=lock,
+        session=session,
         bot=bot,
         user_id=user.user_id,
         action=suggestions[0],
-        preferred=user.preferences.preferred,
         story_repository=repository,
+        config=play_config,
+        preferred=user.preferences.preferred,
         streaming=user.preferences.streaming,
     )
     if result is not None and result.persisted:
@@ -541,11 +530,12 @@ async def on_end_confirm(
     user: User,
     repository: Repository,
     engine: StoryEngine,
+    session: PlaySession,
 ) -> None:
     await callback.answer()
     target = _message_of(callback)
 
-    task = _active.get(user.user_id)
+    task = session.active
     if task is not None and not task.done():
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
@@ -576,13 +566,22 @@ async def on_cancel_plain(callback: CallbackQuery, translator: Translator) -> No
         await target.answer(translator.t("ns_cancelled"))
 
 
-async def cancel_active() -> None:
-    """Cancel in-flight generations; used on shutdown."""
-    tasks = [task for task in _active.values() if not task.done()]
-    for task in tasks:
-        task.cancel()
-    if tasks:
-        await asyncio.gather(*tasks, return_exceptions=True)
+async def _suggestions_for(
+    target: Message, translator: Translator, engine: StoryEngine, user: User, story: Story
+) -> tuple[str, ...]:
+    """Ask for in-world ideas; the player gets a friendly note instead of an empty list."""
+    try:
+        suggestions = await engine.suggest(story, preferred=user.preferences.preferred)
+    except LlmError:
+        logger.warning(
+            "suggest failed",
+            extra={"event": "suggest_error", "user_id": user.user_id},
+            exc_info=True,
+        )
+        suggestions = ()
+    if not suggestions:
+        await target.answer(translator.t("error_generic"))
+    return suggestions
 
 
 def _message_of(callback: CallbackQuery) -> Message | None:

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import secrets
 
 from aiogram import Bot, F, Router
@@ -14,6 +13,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMar
 from destinies.bot.callbacks import decode, encode
 from destinies.bot.i18n import Translator
 from destinies.bot.routers.play import notify_story_achievements, run_opening
+from destinies.bot.session import DEFAULT_PLAY_CONFIG, PlayConfig, PlaySession
 from destinies.db.repository import Repository
 from destinies.story.engine import StoryEngine
 from destinies.story.genres import (
@@ -469,8 +469,9 @@ async def on_confirm(
     state: FSMContext,
     repository: Repository,
     engine: StoryEngine,
-    lock: asyncio.Lock,
+    session: PlaySession,
     bot: Bot,
+    play_config: PlayConfig = DEFAULT_PLAY_CONFIG,
 ) -> None:
     await callback.answer()
     if await state.get_state() != NewStory.CONFIRM:
@@ -478,6 +479,10 @@ async def on_confirm(
         return
     target = _message_of(callback)
     if target is None:
+        return
+    if session.lock.locked():
+        # keep the wizard state so the player can confirm again once the current section is done
+        await target.answer(translator.t("still_writing"))
         return
 
     data = await state.get_data()
@@ -490,8 +495,9 @@ async def on_confirm(
         setup=setup,
         engine=engine,
         translator=translator,
-        lock=lock,
+        session=session,
         bot=bot,
+        config=play_config,
         preferred=user.preferences.preferred,
         streaming=user.preferences.streaming,
     )

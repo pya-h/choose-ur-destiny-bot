@@ -211,5 +211,8 @@
   "btn_other_formats": "Otros formatos",
   "story_not_found": "Esa historia ya no existe.",
   "read_sent_as_file": "Esta historia es larga, así que aquí la tienes como archivo.",
-  "undo_opening": "La apertura no se puede deshacer. Termina la historia y empieza una nueva."
+  "undo_opening": "La apertura no se puede deshacer. Termina la historia y empieza una nueva.",
+  "slow_down": "Un momento: dale un segundo a la historia antes de la siguiente acción.",
+  "stopped_footer": "Detenido. Esta sección no se guardó; la historia sigue donde la dejaste.",
+  "action_text_only": "Describe lo que haces con palabras: el narrador solo lee texto."
 }

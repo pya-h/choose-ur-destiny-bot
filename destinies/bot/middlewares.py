@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -12,6 +11,7 @@ from aiogram.types import CallbackQuery, Message, TelegramObject
 from aiogram.types import User as TelegramUser
 
 from destinies.bot.i18n import translator_for
+from destinies.bot.session import SessionRegistry
 from destinies.db.repository import Repository
 from destinies.story.models import User
 from destinies.timeutil import utc_now
@@ -22,11 +22,11 @@ type Handler = Callable[[TelegramObject, dict[str, Any]], Awaitable[Any]]
 
 
 class UserMiddleware(BaseMiddleware):
-    """Create/refresh the user, expose `user`, `translator`, `lock`."""
+    """Create/refresh the user, expose `user`, `translator`, `session`."""
 
-    def __init__(self, repository: Repository) -> None:
+    def __init__(self, repository: Repository, sessions: SessionRegistry) -> None:
         self._repository = repository
-        self._locks: dict[int, asyncio.Lock] = {}
+        self._sessions = sessions
 
     async def __call__(self, handler: Handler, event: TelegramObject, data: dict[str, Any]) -> Any:
         from_user = _event_from_user(event)
@@ -36,10 +36,9 @@ class UserMiddleware(BaseMiddleware):
         username = from_user.username
         first_name = from_user.first_name
         user: User = await self._repository.upsert_user(user_id, username, first_name, utc_now())
-        lock = self._locks.setdefault(user_id, asyncio.Lock())
         data["user"] = user
         data["repository"] = self._repository
-        data["lock"] = lock
+        data["session"] = self._sessions.get(user_id)
         data["translator"] = translator_for(user.preferences.language)
         return await handler(event, data)
 

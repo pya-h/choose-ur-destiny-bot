@@ -12,7 +12,7 @@ RUN apt-get update \
         shared-mime-info fonts-dejavu-core \
     && rm -rf /var/lib/apt/lists/*
 
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.13.13 /uv /usr/local/bin/uv
 
 WORKDIR /app
 

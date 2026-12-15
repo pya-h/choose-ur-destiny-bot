@@ -211,5 +211,8 @@
   "btn_other_formats": "Andere Formate",
   "story_not_found": "Diese Geschichte gibt es nicht mehr.",
   "read_sent_as_file": "Diese Geschichte ist lang, deshalb kommt sie als Datei.",
-  "undo_opening": "Der Anfang lässt sich nicht rückgängig machen. Beende die Geschichte und starte eine neue."
+  "undo_opening": "Der Anfang lässt sich nicht rückgängig machen. Beende die Geschichte und starte eine neue.",
+  "slow_down": "Einen Moment – gib der Geschichte eine Sekunde vor der nächsten Aktion.",
+  "stopped_footer": "Gestoppt. Dieser Abschnitt wurde nicht gespeichert; die Geschichte steht, wo du warst.",
+  "action_text_only": "Beschreibe in Worten, was du tust – der Erzähler liest nur Text."
 }

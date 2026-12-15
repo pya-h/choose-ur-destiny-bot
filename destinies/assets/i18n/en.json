@@ -211,5 +211,8 @@
   "btn_other_formats": "Other formats",
   "story_not_found": "That story no longer exists.",
   "read_sent_as_file": "This story is long, so here it is as a file.",
-  "undo_opening": "The opening can't be undone. End the story and start a new one instead."
+  "undo_opening": "The opening can't be undone. End the story and start a new one instead.",
+  "slow_down": "One moment — give the story a second to breathe before the next action.",
+  "stopped_footer": "Stopped. This section was not saved; the story is where you left it.",
+  "action_text_only": "Describe what you do in words — the narrator only reads text."
 }

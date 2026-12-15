@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 from collections.abc import AsyncGenerator
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -12,6 +11,7 @@ from destinies.bot.callbacks import encode
 from destinies.bot.i18n import translator_for
 from destinies.bot.routers import settings as settings_router
 from destinies.bot.routers.story_setup import _setup_from  # pyright: ignore[reportPrivateUsage]
+from destinies.bot.session import PlaySession
 from destinies.db.repository import Repository
 from destinies.llm.health import HealthRegistry
 from destinies.story.models import (
@@ -330,7 +330,7 @@ async def test_streaming_off_sends_final_only(monkeypatch: pytest.MonkeyPatch) -
         message,
         run,  # type: ignore[arg-type]
         translator=TR,
-        lock=asyncio.Lock(),
+        session=PlaySession(),
         bot=cast("Bot", object()),
         user_id=1,
         streaming_enabled=False,

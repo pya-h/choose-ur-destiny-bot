@@ -211,5 +211,8 @@
   "btn_other_formats": "Andere formaten",
   "story_not_found": "Dat verhaal bestaat niet meer.",
   "read_sent_as_file": "Dit verhaal is lang, dus hier is het als bestand.",
-  "undo_opening": "De opening kan niet ongedaan worden gemaakt. Beëindig het verhaal en begin een nieuw."
+  "undo_opening": "De opening kan niet ongedaan worden gemaakt. Beëindig het verhaal en begin een nieuw.",
+  "slow_down": "Even geduld — geef het verhaal een seconde voor de volgende actie.",
+  "stopped_footer": "Gestopt. Dit deel is niet opgeslagen; het verhaal staat waar je het liet.",
+  "action_text_only": "Beschrijf in woorden wat je doet — de verteller leest alleen tekst."
 }

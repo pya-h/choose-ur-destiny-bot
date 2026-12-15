@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-import asyncio
 from typing import Any
 
 from aiogram.types import TelegramObject
 
 from destinies.bot.i18n import translator_for
 from destinies.bot.middlewares import ErrorBoundaryMiddleware, UserMiddleware
+from destinies.bot.session import PlaySession, SessionRegistry
 from destinies.db.repository import Repository
 from destinies.story.models import Language, User
 from tests.bot_support import make_message
@@ -17,7 +17,7 @@ LANG_ERROR = translator_for(Language.EN).t("error_generic")
 async def test_user_middleware_creates_user_attaches_lock_and_translator(
     repository: Repository,
 ) -> None:
-    middleware = UserMiddleware(repository)
+    middleware = UserMiddleware(repository, SessionRegistry())
     message, _sent = make_message("hi")
     received: dict[str, Any] = {}
 
@@ -31,7 +31,7 @@ async def test_user_middleware_creates_user_attaches_lock_and_translator(
     user = received["user"]
     assert isinstance(user, User)
     assert user.user_id == 1
-    assert isinstance(received["lock"], asyncio.Lock)
+    assert isinstance(received["session"], PlaySession)
     assert received["repository"] is repository
     assert received["translator"].t("menu_title")
 
@@ -40,19 +40,19 @@ async def test_user_middleware_creates_user_attaches_lock_and_translator(
     assert stored.user_id == 1
 
 
-async def test_user_middleware_reuses_one_lock_per_user(repository: Repository) -> None:
-    middleware = UserMiddleware(repository)
+async def test_user_middleware_reuses_one_session_per_user(repository: Repository) -> None:
+    middleware = UserMiddleware(repository, SessionRegistry())
     message, _ = make_message()
-    locks: list[asyncio.Lock] = []
+    sessions: list[PlaySession] = []
 
     async def handler(event: TelegramObject, data: dict[str, Any]) -> object:
-        locks.append(data["lock"])
+        sessions.append(data["session"])
         return None
 
     await middleware(handler, message, {})
     await middleware(handler, message, {})
 
-    assert locks[0] is locks[1]
+    assert sessions[0] is sessions[1]
 
 
 async def test_error_boundary_logs_and_replies_friendly(

@@ -11,6 +11,7 @@ from aiogram import Bot
 from destinies.bot.callbacks import encode
 from destinies.bot.i18n import translator_for
 from destinies.bot.routers import play
+from destinies.bot.session import PlayConfig, PlaySession, SessionRegistry
 from destinies.bot.streaming import render_chunks
 from destinies.db.repository import Repository
 from destinies.llm.errors import ProviderStreamError
@@ -129,7 +130,7 @@ async def test_deliver_streams_and_renders_answering_model(monkeypatch: pytest.M
         message,
         run,  # type: ignore[arg-type]
         translator=TR,
-        lock=asyncio.Lock(),
+        session=PlaySession(),
         bot=cast("Bot", object()),
         user_id=1,
     )
@@ -159,7 +160,7 @@ async def test_deliver_invalid_shows_warning_and_does_not_claim_persisted(
         message,
         run,  # type: ignore[arg-type]
         translator=TR,
-        lock=asyncio.Lock(),
+        session=PlaySession(),
         bot=cast("Bot", object()),
         user_id=1,
     )
@@ -185,7 +186,7 @@ async def test_deliver_mid_stream_error_still_finalizes(monkeypatch: pytest.Monk
             message,
             run,  # type: ignore[arg-type]
             translator=TR,
-            lock=asyncio.Lock(),
+            session=PlaySession(),
             bot=cast("Bot", object()),
             user_id=1,
         )
@@ -209,7 +210,7 @@ async def test_deliver_reports_provider_error_without_persistence(
         message,
         run,  # type: ignore[arg-type]
         translator=TR,
-        lock=asyncio.Lock(),
+        session=PlaySession(),
         bot=cast("Bot", object()),
         user_id=1,
     )
@@ -221,13 +222,13 @@ async def test_deliver_reports_provider_error_without_persistence(
 
 async def test_second_action_while_locked_answers_still_writing() -> None:
     message, sent = make_message()
-    lock = asyncio.Lock()
-    async with lock:
+    session = PlaySession()
+    async with session.lock:
         result = await play._deliver(  # pyright: ignore[reportPrivateUsage]
             message,
             run=None,  # type: ignore[arg-type]
             translator=TR,
-            lock=lock,
+            session=session,
             bot=cast("Bot", object()),
             user_id=1,
         )
@@ -245,7 +246,7 @@ async def test_on_action_rejects_empty_and_oversized_input(repository: Repositor
         TR,
         user,
         repository,
-        asyncio.Lock(),
+        PlaySession(),
         cast("StoryEngine", object()),
         cast("Bot", object()),
     )
@@ -257,7 +258,7 @@ async def test_on_action_rejects_empty_and_oversized_input(repository: Repositor
         TR,
         user,
         repository,
-        asyncio.Lock(),
+        PlaySession(),
         cast("StoryEngine", object()),
         cast("Bot", object()),
     )
@@ -281,7 +282,7 @@ async def test_end_story_requires_confirmation_then_abandons(repository: Reposit
     assert story.status is StoryStatus.ACTIVE
 
     confirm_cb, _ = make_callback(encode("turn", "end_confirm"), message=message, user_id=1)
-    await play.on_end_confirm(confirm_cb, TR, user, repository, engine)
+    await play.on_end_confirm(confirm_cb, TR, user, repository, engine, PlaySession())
 
     story = await repository.get_story(1, "s1")
     assert story is not None
@@ -312,7 +313,7 @@ async def test_deliver_finalize_failure_does_not_mask_or_crash(
         message,
         run,  # type: ignore[arg-type]
         translator=TR,
-        lock=asyncio.Lock(),
+        session=PlaySession(),
         bot=cast("Bot", object()),
         user_id=1,
     )
@@ -337,7 +338,7 @@ async def test_deliver_local_invalid_reason_is_localized(monkeypatch: pytest.Mon
         message,
         run_invalid,  # type: ignore[arg-type]
         translator=TR,
-        lock=asyncio.Lock(),
+        session=PlaySession(),
         bot=cast("Bot", object()),
         user_id=1,
     )
@@ -393,9 +394,118 @@ async def test_on_surprise_evaluates_achievements(repository: Repository) -> Non
             TR,
             user,
             repository,
-            asyncio.Lock(),
+            PlaySession(),
             cast("StoryEngine", engine),
             cast("Bot", object()),
         )
 
     notify_mock.assert_awaited_once()
+
+
+async def test_cooldown_answers_slow_down_not_still_writing(repository: Repository) -> None:
+    await repository.upsert_user(1, "p", "P", NOW)
+    session = PlaySession(last_action_at=10**9)
+    message, sent = make_message("I open the door.")
+
+    await play.on_action(
+        message,
+        TR,
+        _user(),
+        repository,
+        session,
+        cast("StoryEngine", object()),
+        cast("Bot", object()),
+        PlayConfig(cooldown_seconds=10**10),
+    )
+
+    assert [item["text"] for item in sent] == [TR.t("slow_down")]
+
+
+async def test_stale_suggestion_from_another_story_is_rejected(repository: Repository) -> None:
+    await repository.upsert_user(1, "p", "P", NOW)
+    await repository.create_story(_story("s2"))
+    session = PlaySession(suggestions_story_id="s1", suggestions=("Run.",))
+    message, sent = make_message()
+    callback, _ = make_callback(encode("suggest_pick", "s1", "0"), message=message, user_id=1)
+
+    await play.on_suggest_pick(
+        callback,
+        TR,
+        _user(),
+        repository,
+        session,
+        cast("StoryEngine", object()),
+        cast("Bot", object()),
+    )
+
+    assert [item["text"] for item in sent] == [TR.t("ns_stale")]
+    assert session.suggestions == ("Run.",)
+
+
+async def test_non_text_during_play_asks_for_words(repository: Repository) -> None:
+    await repository.upsert_user(1, "p", "P", NOW)
+    message, sent = make_message()
+    await play.on_non_text(message, TR, _user(), repository)
+    assert sent == []
+
+    await repository.create_story(_story())
+    await play.on_non_text(message, TR, _user(), repository)
+    assert [item["text"] for item in sent] == [TR.t("action_text_only")]
+
+
+def test_session_registry_is_bounded_and_keeps_busy_sessions() -> None:
+    now = [0.0]
+    registry = SessionRegistry(max_sessions=2, idle_seconds=100.0, clock=lambda: now[0])
+    busy = registry.get(1)
+    registry.get(2)
+    registry.get(3)
+    # the oldest session (1) is evicted once the bound is exceeded
+    assert len(registry) == 2
+    assert registry.get(1) is not busy
+
+    now[0] = 50.0
+    locked = registry.get(4)
+
+    async def hold() -> None:
+        async with locked.lock:
+            now[0] = 500.0
+            registry.get(5)
+            # session 4 is busy, so it survives even though it is idle and over the bound
+            assert registry.get(4) is locked
+
+    asyncio.run(hold())
+
+
+async def test_failed_preview_edits_never_drop_the_section(monkeypatch: pytest.MonkeyPatch) -> None:
+    from aiogram.exceptions import TelegramBadRequest
+    from aiogram.methods import EditMessageText
+
+    class GoneMessageTransport(FakeTransport):
+        async def edit_text(self, chat_id: int, message_id: int, text: str) -> None:
+            raise TelegramBadRequest(
+                EditMessageText(text=text), "Bad Request: message to edit not found"
+            )
+
+    _patch_transport(monkeypatch, GoneMessageTransport())
+    message, _sent = make_message()
+    fed: list[str] = []
+
+    async def run(sink: object) -> TurnResult:
+        for chunk in ("First sentence. ", "Second sentence. ", "Third."):
+            await sink(TextDelta(chunk))  # type: ignore[operator]
+            fed.append(chunk)
+        return _result()
+
+    result = await play._deliver(  # pyright: ignore[reportPrivateUsage]
+        message,
+        run,  # type: ignore[arg-type]
+        translator=TR,
+        session=PlaySession(),
+        bot=cast("Bot", object()),
+        user_id=1,
+        config=PlayConfig(stream_min_chars=1, stream_interval_seconds=0.001),
+    )
+
+    assert len(fed) == 3
+    assert result is not None
+    assert result.persisted is True

@@ -211,5 +211,8 @@
   "btn_other_formats": "Autres formats",
   "story_not_found": "Cette histoire n’existe plus.",
   "read_sent_as_file": "Cette histoire est longue, la voici donc sous forme de fichier.",
-  "undo_opening": "L’ouverture ne peut pas être annulée. Terminez l’histoire et commencez-en une nouvelle."
+  "undo_opening": "L’ouverture ne peut pas être annulée. Terminez l’histoire et commencez-en une nouvelle.",
+  "slow_down": "Un instant : laissez une seconde à l’histoire avant l’action suivante.",
+  "stopped_footer": "Arrêté. Cette section n’a pas été enregistrée ; l’histoire reste où vous l’avez laissée.",
+  "action_text_only": "Décrivez ce que vous faites avec des mots : le narrateur ne lit que du texte."
 }

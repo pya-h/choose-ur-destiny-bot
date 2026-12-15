@@ -18,6 +18,7 @@ from destinies.bot.routers import (
     settings,
     story_setup,
 )
+from destinies.bot.session import DEFAULT_PLAY_CONFIG, PlayConfig, SessionRegistry
 from destinies.config import ConfigurationError, Settings, build_model_registry
 from destinies.db.connection import Database
 from destinies.db.migrations import apply_migrations
@@ -45,14 +46,17 @@ async def run_bot(settings: Settings | None = None) -> None:
     llm = build_stack(settings, registry=registry)
     engine = StoryEngine(repository, llm.router, engine_config(settings, registry))
 
-    play.configure(
+    play_config = PlayConfig(
         cooldown_seconds=settings.per_user_cooldown_seconds,
-        min_chars=settings.stream_min_chars,
-        interval=settings.stream_interval_seconds,
+        stream_min_chars=settings.stream_min_chars,
+        stream_interval_seconds=settings.stream_interval_seconds,
     )
+    sessions = SessionRegistry()
 
     bot = Bot(token=settings.telegram_bot_token.get_secret_value())
-    dispatcher = build_dispatcher(repository, engine, llm=llm)
+    dispatcher = build_dispatcher(
+        repository, engine, llm=llm, play_config=play_config, sessions=sessions
+    )
 
     try:
         await bot.delete_webhook(drop_pending_updates=settings.drop_pending_updates)
@@ -61,12 +65,13 @@ async def run_bot(settings: Settings | None = None) -> None:
         logger.info("bot starting", extra={"event": "bot_start"})
         await dispatcher.start_polling(  # pyright: ignore[reportUnknownMemberType]  # aiogram **kwargs: Any
             bot,
-            handle_signals=False,
+            # aiogram stops polling on SIGINT/SIGTERM, so the cleanup below always runs
+            handle_signals=True,
             close_bot_session=False,
             tasks_shutdown_timeout=5.0,
         )
     finally:
-        await play.cancel_active()
+        await sessions.cancel_active()
         await bot.session.close()
         await llm.client.aclose()
         await database.close()
@@ -74,13 +79,19 @@ async def run_bot(settings: Settings | None = None) -> None:
 
 
 def build_dispatcher(
-    repository: Repository, engine: StoryEngine, *, llm: LlmStack | None = None
+    repository: Repository,
+    engine: StoryEngine,
+    *,
+    llm: LlmStack | None = None,
+    play_config: PlayConfig = DEFAULT_PLAY_CONFIG,
+    sessions: SessionRegistry | None = None,
 ) -> Dispatcher:
     dispatcher = Dispatcher()
     dispatcher.update.middleware(ErrorBoundaryMiddleware())
-    dispatcher.update.middleware(UserMiddleware(repository))
+    dispatcher.update.middleware(UserMiddleware(repository, sessions or SessionRegistry()))
     dispatcher["repository"] = repository
     dispatcher["engine"] = engine
+    dispatcher["play_config"] = play_config
     if llm is not None:
         dispatcher["llm_client"] = llm.client
         dispatcher["model_registry"] = llm.registry

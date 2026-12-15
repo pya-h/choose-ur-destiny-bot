@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 from datetime import UTC, datetime
 from typing import Any
 from unittest.mock import AsyncMock, patch
@@ -14,6 +13,7 @@ from destinies.bot.i18n import translator_for
 from destinies.bot.routers.daily import cmd_daily
 from destinies.bot.routers.export import cmd_quote, on_quote_pick
 from destinies.bot.routers.history import cmd_search
+from destinies.bot.session import PlaySession
 from destinies.db.repository import Repository
 from destinies.llm.parser import DestinyMeta
 from destinies.story.daily import daily_challenge
@@ -116,7 +116,7 @@ async def test_cmd_daily_starts_date_seeded_challenge(repository: Repository) ->
             user,
             repository,
             engine=None,  # type: ignore[arg-type]  # patched run_opening never touches it
-            lock=asyncio.Lock(),
+            session=PlaySession(),
             bot=None,  # type: ignore[arg-type]  # patched run_opening never touches it
             state=_state(),
         )
@@ -152,7 +152,7 @@ async def test_cmd_daily_second_time_today_blocked(repository: Repository) -> No
             _user(),
             repository,
             engine=None,  # type: ignore[arg-type]  # patched run_opening never touches it
-            lock=asyncio.Lock(),
+            session=PlaySession(),
             bot=None,  # type: ignore[arg-type]  # patched run_opening never touches it
             state=_state(),
         )
@@ -177,7 +177,7 @@ async def test_cmd_daily_not_recorded_when_opening_fails(repository: Repository)
             _user(),
             repository,
             engine=None,  # type: ignore[arg-type]  # patched run_opening never touches it
-            lock=asyncio.Lock(),
+            session=PlaySession(),
             bot=None,  # type: ignore[arg-type]  # patched run_opening never touches it
             state=_state(),
         )

@@ -4,7 +4,7 @@ from pathlib import Path
 from destinies.bot.i18n import available_keys, translator_for
 from destinies.story.models import Language
 
-I18N_DIR = Path("destinies/assets/i18n")
+I18N_DIR = Path(__file__).resolve().parents[1] / "destinies" / "assets" / "i18n"
 LANGUAGES = [language.value for language in Language]
 
 

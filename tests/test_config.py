@@ -126,7 +126,15 @@ def test_secrets_are_not_exposed_in_repr() -> None:
     settings = settings_with(gemini_api_key="super-secret-value")
 
     assert "super-secret-value" not in repr(settings)
-    assert settings.secret_values() == ("super-secret-value",)
+    # compare to a bool so a failure can never echo a secret into the test output
+    only_the_configured_secret = settings.secret_values() == ("super-secret-value",)
+    assert only_the_configured_secret
+
+
+def test_tests_never_read_the_host_env() -> None:
+    assert not Path(".env").exists()
+    assert Settings().telegram_bot_token is None
+    assert Settings().secret_values() == ()
 
 
 def test_extra_body_json_is_parsed_per_provider() -> None:

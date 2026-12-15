@@ -5,6 +5,7 @@ from typing import NoReturn
 
 import pytest
 
+from destinies.config import Settings
 from destinies.db.connection import Database
 from destinies.db.migrations import apply_migrations
 from destinies.db.repository import Repository
@@ -19,6 +20,14 @@ def _no_network(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(socket.socket, "connect", _blocked)
     monkeypatch.setattr(socket.socket, "connect_ex", _blocked)
+
+
+@pytest.fixture(autouse=True)
+def _isolated_settings(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Settings must never see the developer's .env or shell; both hold real secrets."""
+    monkeypatch.chdir(tmp_path)
+    for name in Settings.model_fields:
+        monkeypatch.delenv(name.upper(), raising=False)
 
 
 @pytest.fixture

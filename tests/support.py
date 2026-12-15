@@ -16,7 +16,7 @@ from destinies.story.models import ProviderModel
 
 
 def settings_with(**overrides: object) -> Settings:
-    # model_validate skips env sources, so tests never read a developer's .env
+    # the autouse `_isolated_settings` fixture keeps the host's .env and variables out
     return Settings.model_validate(overrides)
 
 

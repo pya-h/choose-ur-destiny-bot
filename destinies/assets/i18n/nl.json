@@ -206,5 +206,8 @@
   "search_prompt": "Gebruik: /search <woorden>",
   "search_empty": "Geen overeenkomende passages gevonden.",
   "search_title": "Zoekresultaten",
-  "daily_budget_exhausted": "Het verzoekbudget van vandaag is op. Probeer het morgen opnieuw."
+  "daily_budget_exhausted": "Het verzoekbudget van vandaag is op. Probeer het morgen opnieuw.",
+  "export_pdf_unavailable": "PDF-export is op deze server nu niet beschikbaar. Kies een ander formaat:",
+  "btn_other_formats": "Andere formaten",
+  "story_not_found": "Dat verhaal bestaat niet meer."
 }

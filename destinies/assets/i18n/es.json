@@ -206,5 +206,8 @@
   "search_prompt": "Uso: /search <palabras>",
   "search_empty": "No se encontraron pasajes coincidentes.",
   "search_title": "Resultados de búsqueda",
-  "daily_budget_exhausted": "El presupuesto de solicitudes de hoy se agotó. Inténtalo mañana."
+  "daily_budget_exhausted": "El presupuesto de solicitudes de hoy se agotó. Inténtalo mañana.",
+  "export_pdf_unavailable": "La exportación a PDF no está disponible ahora en este servidor. Elige otro formato:",
+  "btn_other_formats": "Otros formatos",
+  "story_not_found": "Esa historia ya no existe."
 }

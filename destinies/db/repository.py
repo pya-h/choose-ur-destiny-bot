@@ -16,6 +16,7 @@ from destinies.story.models import (
     POV,
     Achievement,
     Difficulty,
+    ExportFormat,
     Language,
     SectionLength,
     Story,
@@ -186,7 +187,7 @@ class Repository:
                 preferences.preferred_provider,
                 preferences.preferred_model,
                 int(preferences.streaming),
-                preferences.export_format,
+                preferences.export_format.value,
                 user_id,
             ),
         )
@@ -645,7 +646,7 @@ def _user_from_row(row: sqlite3.Row) -> User:
         preferred_provider=rows.optional_text(row, "preferred_provider"),
         preferred_model=rows.optional_text(row, "preferred_model"),
         streaming=rows.integer(row, "streaming") == 1,
-        export_format=rows.text(row, "export_format"),
+        export_format=ExportFormat(rows.text(row, "export_format")),
     )
     return User(
         user_id=rows.integer(row, "user_id"),

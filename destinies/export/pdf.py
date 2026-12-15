@@ -6,6 +6,9 @@ import asyncio
 import tempfile
 from pathlib import Path
 
+from destinies.export.html import render_html
+from destinies.story.models import Story, Turn
+
 _FONTS_DIR = Path(__file__).resolve().parents[1] / "assets" / "fonts"
 _render_semaphore = asyncio.Semaphore(2)
 
@@ -35,6 +38,13 @@ def render_pdf_bytes(html_content: str) -> bytes:
         raise PdfUnavailableError(f"PDF rendering failed: {exc}") from exc
 
 
-async def render_pdf(html_content: str) -> bytes:
+def _render_story_pdf(story: Story, turns: list[Turn], display_name: str | None) -> bytes:
+    return render_pdf_bytes(render_html(story, turns, display_name=display_name))
+
+
+async def render_story_pdf(
+    story: Story, turns: list[Turn], *, display_name: str | None = None
+) -> bytes:
+    """Build the novel HTML (cover included) and the PDF off the event loop."""
     async with _render_semaphore:
-        return await asyncio.to_thread(render_pdf_bytes, html_content)
+        return await asyncio.to_thread(_render_story_pdf, story, turns, display_name)

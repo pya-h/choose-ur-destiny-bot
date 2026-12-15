@@ -7,6 +7,7 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from destinies.bot.callbacks import encode
 from destinies.bot.i18n import Translator
+from destinies.bot.routers.export import PREFERRED_EXPORT
 from destinies.story.genres import genre_label
 from destinies.story.models import Story, StoryStatus
 
@@ -42,12 +43,12 @@ def ending_keyboard(translator: Translator, story_id: str) -> InlineKeyboardMark
         inline_keyboard=[
             [
                 InlineKeyboardButton(
-                    text=translator.t("btn_export_pdf"),
-                    callback_data=encode("story_export", "pdf", story_id),
+                    text=translator.t("btn_export"),
+                    callback_data=encode("story_export", PREFERRED_EXPORT, story_id),
                 ),
                 InlineKeyboardButton(
-                    text=translator.t("btn_export_epub"),
-                    callback_data=encode("story_export", "epub", story_id),
+                    text=translator.t("btn_other_formats"),
+                    callback_data=encode("story", "export", story_id),
                 ),
             ],
             [

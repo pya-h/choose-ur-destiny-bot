@@ -206,5 +206,8 @@
   "search_prompt": "Usage: /search <words>",
   "search_empty": "No matching passages found.",
   "search_title": "Search results",
-  "daily_budget_exhausted": "Today's request budget is exhausted. Try again tomorrow."
+  "daily_budget_exhausted": "Today's request budget is exhausted. Try again tomorrow.",
+  "export_pdf_unavailable": "PDF export isn't available on this server right now. Pick another format:",
+  "btn_other_formats": "Other formats",
+  "story_not_found": "That story no longer exists."
 }

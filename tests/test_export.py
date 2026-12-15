@@ -12,6 +12,7 @@ from destinies.export.text import render_markdown, render_txt
 from destinies.story.models import (
     POV,
     Difficulty,
+    ExportFormat,
     Language,
     SectionLength,
     Story,
@@ -143,16 +144,12 @@ def test_txt_reconstruction() -> None:
 
 
 async def test_pdf_page_count_positive_when_available() -> None:
-    try:
-        from destinies.export.pdf import render_pdf
-    except Exception as exc:  # pragma: no cover
-        pytest.skip(f"weasyprint unavailable: {exc}")
+    from destinies.export.pdf import PdfUnavailableError, render_story_pdf
 
     story = _story(language=Language.FA, title="کلید بندر")
-    html_content = render_html(story, _turns())
     try:
-        pdf_bytes = await render_pdf(html_content)
-    except Exception as exc:
+        pdf_bytes = await render_story_pdf(story, _turns())
+    except PdfUnavailableError as exc:
         pytest.skip(f"native rendering unavailable: {exc}")
 
     assert len(pdf_bytes) > 0
@@ -220,7 +217,14 @@ async def test_export_delivery_sends_document_with_size(repository: object) -> N
     target, sent = make_message()
     bot = DocBot()
     await _send_export(
-        target, cast("Bot", bot), translator_for(Language.EN), repo, 1, story.id, "txt", None
+        target,
+        cast("Bot", bot),
+        translator_for(Language.EN),
+        repo,
+        1,
+        story.id,
+        ExportFormat.TXT,
+        None,
     )
 
     assert len(bot.documents) == 1
@@ -230,6 +234,84 @@ async def test_export_delivery_sends_document_with_size(repository: object) -> N
     assert filename == "my-harbour-story.txt"
     answer_texts = [item["text"] for item in sent if "Sent" in item["text"]]
     assert answer_texts, "size message sent"
+
+
+async def test_pdf_unavailable_offers_the_other_formats(
+    repository: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from aiogram import Bot
+    from aiogram.types import InlineKeyboardMarkup
+
+    from destinies.bot.routers import export as export_router
+    from destinies.db.repository import Repository
+    from destinies.export.pdf import PdfUnavailableError
+    from tests.bot_support import make_message
+
+    async def unavailable(*args: object, **kwargs: object) -> bytes:
+        raise PdfUnavailableError("no pango")
+
+    monkeypatch.setattr(export_router, "render_story_pdf", unavailable)
+    repo = cast("Repository", repository)
+    await repo.upsert_user(1, "p", "P", NOW)
+    story = _story()
+    await repo.create_story(story)
+    target, sent = make_message()
+
+    await export_router._send_export(  # pyright: ignore[reportPrivateUsage]
+        target,
+        cast("Bot", object()),
+        translator_for(Language.EN),
+        repo,
+        1,
+        story.id,
+        ExportFormat.PDF,
+        None,
+    )
+
+    assert sent[-1]["text"] == translator_for(Language.EN).t("export_pdf_unavailable")
+    markup = sent[-1]["reply_markup"]
+    assert isinstance(markup, InlineKeyboardMarkup)
+    offered = {button.callback_data for row in markup.inline_keyboard for button in row}
+    assert offered == {f"1.story_export.{fmt}.{story.id}" for fmt in ("epub", "markdown", "txt")}
+
+
+async def test_preferred_export_button_uses_the_saved_format(
+    repository: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from aiogram import Bot
+
+    from destinies.bot.callbacks import encode
+    from destinies.bot.routers import export as export_router
+    from destinies.db.repository import Repository
+    from destinies.story.models import User, UserPreferences
+    from tests.bot_support import make_callback, make_message
+
+    chosen: list[ExportFormat] = []
+
+    async def capture(*args: object) -> None:
+        chosen.append(cast("ExportFormat", args[6]))
+
+    monkeypatch.setattr(export_router, "_send_export", capture)
+    message, _ = make_message()
+    callback, _ = make_callback(encode("story_export", "pref", "s1"), message=message)
+    user = User(
+        user_id=1,
+        username="p",
+        first_name="P",
+        preferences=UserPreferences(export_format=ExportFormat.EPUB),
+        created_at=NOW,
+        last_seen_at=NOW,
+    )
+
+    await export_router.on_story_export(
+        callback,
+        translator_for(Language.EN),
+        user,
+        cast("Repository", repository),
+        cast("Bot", object()),
+    )
+
+    assert chosen == [ExportFormat.EPUB]
 
 
 def test_format_size() -> None:

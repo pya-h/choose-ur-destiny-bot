@@ -73,7 +73,7 @@ def render_settings(translator: Translator, user: User) -> str:
         translator.t("settings_streaming")
         + f": {translator.t('streaming_on' if prefs.streaming else 'streaming_off')}",
         translator.t("settings_export_format")
-        + f": {translator.t(f'export_format_{prefs.export_format}')}",
+        + f": {translator.t(f'export_format_{prefs.export_format.value}')}",
         "",
         translator.t("settings_language_note"),
     ]
@@ -359,7 +359,11 @@ async def on_export_menu(callback: CallbackQuery, translator: Translator, user: 
     await target.answer(
         translator.t("settings_export_format"),
         reply_markup=_choice_keyboard(
-            translator, "set", "export", _EXPORT_LABELS, current=user.preferences.export_format
+            translator,
+            "set",
+            "export",
+            _EXPORT_LABELS,
+            current=user.preferences.export_format.value,
         ),
     )
 
@@ -374,7 +378,11 @@ async def on_export_set(
         await _stale(callback, translator)
         return
     await _replace_and_render(
-        callback, translator, repository, user, replace(user.preferences, export_format=value)
+        callback,
+        translator,
+        repository,
+        user,
+        replace(user.preferences, export_format=ExportFormat(value)),
     )
 
 
@@ -637,7 +645,7 @@ async def _user_backup(user_id: int, repository: Repository) -> dict[str, object
             "preferred_provider": prefs.preferred_provider,
             "preferred_model": prefs.preferred_model,
             "streaming": prefs.streaming,
-            "export_format": prefs.export_format,
+            "export_format": prefs.export_format.value,
         }
     return {
         "user_id": user_id,

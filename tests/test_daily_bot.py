@@ -286,7 +286,7 @@ async def test_on_quote_pick_only_own_story(repository: Repository) -> None:
     await on_quote_pick(callback, TR, _user(), repository)
 
     rendered = "\n".join(str(item["text"]) for item in sent)
-    assert TR.t("no_active_story") in rendered
+    assert TR.t("story_not_found") in rendered
 
 
 # ---------- /search ----------

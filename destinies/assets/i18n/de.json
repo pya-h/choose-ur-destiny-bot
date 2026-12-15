@@ -206,5 +206,8 @@
   "search_prompt": "Verwendung: /search <Wörter>",
   "search_empty": "Keine passenden Passagen gefunden.",
   "search_title": "Suchergebnisse",
-  "daily_budget_exhausted": "Das heutige Anfragekontingent ist aufgebraucht. Versuche es morgen erneut."
+  "daily_budget_exhausted": "Das heutige Anfragekontingent ist aufgebraucht. Versuche es morgen erneut.",
+  "export_pdf_unavailable": "Der PDF-Export ist auf diesem Server gerade nicht verfügbar. Wähle ein anderes Format:",
+  "btn_other_formats": "Andere Formate",
+  "story_not_found": "Diese Geschichte gibt es nicht mehr."
 }

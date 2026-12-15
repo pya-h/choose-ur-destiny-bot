@@ -135,7 +135,7 @@ class UserPreferences:
     preferred_provider: str | None = None
     preferred_model: str | None = None
     streaming: bool = True
-    export_format: str = "pdf"
+    export_format: ExportFormat = ExportFormat.PDF
 
     def __post_init__(self) -> None:
         has_provider = self.preferred_provider is not None

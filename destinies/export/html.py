@@ -4,13 +4,17 @@ from __future__ import annotations
 
 import base64
 import html
+import logging
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from destinies.bot.i18n import translator_for
+from destinies.export.cover import render_cover_png
 from destinies.story.context import meta_from_json
 from destinies.story.genres import genre_label
 from destinies.story.models import Story, Turn, TurnKind
+
+logger = logging.getLogger(__name__)
 
 _NARRATOR_KINDS = {TurnKind.NARRATOR, TurnKind.OPENING}
 _ASSETS_DIR = Path(__file__).resolve().parents[1] / "assets"
@@ -114,11 +118,15 @@ def render_html(story: Story, turns: list[Turn], *, display_name: str | None = N
 
 def _cover_image(story: Story, display_name: str | None) -> str:
     try:
-        from destinies.export.cover import render_cover_png
-
         png = render_cover_png(story, display_name=display_name)
-    except Exception:
-        return ""  # a broken cover must not block story export
+    except (OSError, ValueError):
+        # a broken cover must not block the story itself
+        logger.warning(
+            "cover render failed",
+            extra={"event": "cover_failed", "story_id": story.id},
+            exc_info=True,
+        )
+        return ""
     encoded = base64.b64encode(png).decode("ascii")
     return f'<img class="cover-image" src="data:image/png;base64,{encoded}" alt="">'
 

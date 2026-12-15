@@ -206,5 +206,8 @@
   "search_prompt": "Utilisation : /search <mots>",
   "search_empty": "Aucun passage correspondant trouvé.",
   "search_title": "Résultats de recherche",
-  "daily_budget_exhausted": "Le budget de requêtes du jour est épuisé. Réessayez demain."
+  "daily_budget_exhausted": "Le budget de requêtes du jour est épuisé. Réessayez demain.",
+  "export_pdf_unavailable": "L’export PDF n’est pas disponible sur ce serveur pour le moment. Choisissez un autre format :",
+  "btn_other_formats": "Autres formats",
+  "story_not_found": "Cette histoire n’existe plus."
 }

@@ -3,15 +3,19 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import tempfile
 from pathlib import Path
 
 from ebooklib import epub
 
 from destinies.bot.i18n import translator_for
+from destinies.export.cover import render_cover_png
 from destinies.export.html import render_chapter, split_chapters
 from destinies.story.genres import genre_label
 from destinies.story.models import Story, Turn
+
+logger = logging.getLogger(__name__)
 
 _ASSETS_DIR = Path(__file__).resolve().parents[1] / "assets"
 _FONTS_DIR = _ASSETS_DIR / "fonts"
@@ -45,11 +49,14 @@ def render_epub(story: Story, turns: list[Turn], *, display_name: str | None = N
     book.add_author(display_name or translator.t("app_name"))
     book.set_direction(direction)
     try:
-        from destinies.export.cover import render_cover_png
-
         book.set_cover("cover.png", render_cover_png(story, display_name=display_name))
-    except Exception:
-        pass  # cover must not block story export
+    except (OSError, ValueError):
+        # a broken cover must not block the story itself
+        logger.warning(
+            "cover render failed",
+            extra={"event": "cover_failed", "story_id": story.id},
+            exc_info=True,
+        )
     book.add_metadata(  # pyright: ignore[reportUnknownMemberType]  # ebooklib has no full stubs
         None, "meta", "", {"name": "description", "content": story.synopsis}
     )

@@ -17,6 +17,7 @@ from destinies.llm.health import HealthRegistry
 from destinies.story.models import (
     POV,
     Difficulty,
+    ExportFormat,
     Language,
     SectionLength,
     StoryStatus,
@@ -56,7 +57,7 @@ async def test_settings_persistence_for_every_field(repository: Repository) -> N
         preferred_provider="gemini",
         preferred_model="x",
         streaming=False,
-        export_format="epub",
+        export_format=ExportFormat.EPUB,
     )
     await repository.save_preferences(1, prefs)
 

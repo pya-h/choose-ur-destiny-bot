@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import secrets
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, replace
@@ -10,8 +9,19 @@ from datetime import datetime
 from typing import cast
 
 from destinies.db.repository import PendingTurn, Repository
-from destinies.llm.errors import REFUSAL_MESSAGE, LlmError, ProviderRefusalError
-from destinies.llm.parser import DestinyMeta, MetaParser, MetaStatus, ParsedSection
+from destinies.llm.errors import (
+    REFUSAL_MESSAGE,
+    LlmError,
+    ProviderHTTPError,
+    ProviderRefusalError,
+)
+from destinies.llm.parser import (
+    DestinyMeta,
+    MetaParser,
+    MetaStatus,
+    ParsedSection,
+    load_json_lenient,
+)
 from destinies.llm.prompts import max_tokens_for
 from destinies.llm.router import LlmRouter
 from destinies.llm.types import ChatMessage, ChatRequest, StreamEvent, StreamStarted, TextDelta
@@ -351,6 +361,9 @@ class StoryEngine:
                     await on_event(event)
         except ProviderRefusalError:
             return _Generation(parser.finalize(), answering, fallback_from, REFUSAL_MESSAGE)
+        except ProviderHTTPError as error:
+            message = REFUSAL_MESSAGE if error.fallback_blocked else str(error)
+            return _Generation(parser.finalize(), answering, fallback_from, message)
         except LlmError as error:
             return _Generation(parser.finalize(), answering, fallback_from, str(error))
         return _Generation(parser.finalize(), answering, fallback_from, None)
@@ -406,22 +419,7 @@ def _data_safe(text: str | None) -> str:
 
 
 def _parse_suggestions(raw: str, limit: int) -> tuple[str, ...]:
-    if not raw:
-        return ()
-    start = raw.find("[")
-    end = raw.rfind("]")
-    if start < 0 or end <= start:
-        return ()
-    try:
-        document: object = json.loads(raw[start : end + 1])
-    except (ValueError, TypeError):
-        # repair trivial trailing commas
-        try:
-            import re
-
-            document = json.loads(re.sub(r",(\s*[}\]])", r"\1", raw[start : end + 1]))
-        except (ValueError, TypeError):
-            return ()
+    document = load_json_lenient(raw, "[", "]")
     if not isinstance(document, list):
         return ()
     suggestions: list[str] = []

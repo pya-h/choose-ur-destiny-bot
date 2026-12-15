@@ -92,3 +92,28 @@ def test_facts_and_text_fields_are_capped() -> None:
 
     assert len(meta.facts) == 5
     assert len(meta.synopsis) <= 2_000
+
+
+def test_marker_variants_are_hidden_and_parsed() -> None:
+    parser = MetaParser()
+    visible = "".join(
+        parser.feed(chunk)
+        for chunk in (
+            "The door opens. [",
+            "[ destiny_meta ",
+            "]]",
+            '{"status":"ended"}[[/DESTINY_META]]',
+        )
+    )
+    section = parser.finalize()
+
+    assert "[" not in visible
+    assert section.prose == "The door opens."
+    assert section.meta.status is MetaStatus.ENDED
+
+
+def test_a_lone_bracket_in_prose_is_not_held_forever() -> None:
+    parser = MetaParser()
+    visible = parser.feed("She wrote [redacted] in the margin and left.")
+
+    assert visible == "She wrote [redacted] in the margin and left."

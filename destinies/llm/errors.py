@@ -2,7 +2,14 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
+
+# wording providers use when a 400 is a content decision rather than a broken request
+_CONTENT_POLICY = re.compile(
+    r"safety|content[ _-]?(policy|filter|management)|moderation|flagged|prohibited|harm",
+    re.IGNORECASE,
+)
 
 
 class LlmError(Exception):
@@ -34,8 +41,8 @@ class ProviderHTTPError(ProviderError):
 
     @property
     def fallback_blocked(self) -> bool:
-        # a malformed request or a safety refusal will fail on every provider
-        return self.status in {400, 413, 422}
+        # a safety decision would repeat on every provider; any other 4xx may be provider-specific
+        return self.status in {400, 422} and _CONTENT_POLICY.search(self.message) is not None
 
     @property
     def auth_failed(self) -> bool:

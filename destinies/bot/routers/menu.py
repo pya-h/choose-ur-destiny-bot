@@ -10,6 +10,8 @@ from aiogram.types import CallbackQuery, Message
 from destinies.bot.callbacks import decode
 from destinies.bot.i18n import Translator
 from destinies.bot.keyboards import back_to_menu, main_menu
+from destinies.bot.routers.history import show_stories
+from destinies.bot.routers.story_setup import open_new_story
 from destinies.db.repository import Repository
 from destinies.story.context import narrator_texts
 from destinies.story.models import User
@@ -72,22 +74,16 @@ async def on_menu(
     if parsed.part in {"home", ""}:
         await render_menu(target, translator)
     elif parsed.part == "new":
-        from destinies.bot.routers.story_setup import open_new_story
-
-        await open_new_story(target, user, repository, translator, state)
+        await open_new_story(target, user, translator, state)
     elif parsed.part == "help":
         await target.answer(translator.t("help_text"), reply_markup=back_to_menu(translator))
     elif parsed.part == "about":
         await target.answer(translator.t("about_text"), reply_markup=back_to_menu(translator))
     elif parsed.part == "stories":
-        from destinies.bot.routers.history import show_stories
-
         await show_stories(target, translator, user, repository)
     elif parsed.part == "continue":
         story_id = parsed.parts[1] if len(parsed.parts) > 1 else None
         await _continue(target, translator, user, repository, story_id)
-
-    # `menu.new` is opened through open_new_story above
 
 
 async def _continue(

@@ -10,7 +10,7 @@ MAX_PREMISE_LENGTH = 600
 MAX_PROTAGONIST_LENGTH = 80
 MAX_ACTION_LENGTH = 2_000
 
-_META_MARKER = re.compile(r"\[\[/?DESTINY_META\]\]", re.IGNORECASE)
+_META_MARKER = re.compile(r"\[\[\s*/?\s*DESTINY_META\s*\]\]", re.IGNORECASE)
 _BRACKETS = re.compile(r"[\[\]]")
 
 

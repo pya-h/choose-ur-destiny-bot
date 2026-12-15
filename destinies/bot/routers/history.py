@@ -21,7 +21,7 @@ from destinies.bot.callbacks import decode, encode
 from destinies.bot.flood import with_flood_retry
 from destinies.bot.i18n import Translator
 from destinies.bot.keyboards import back_to_menu
-from destinies.bot.routers.export import sanitized_filename
+from destinies.bot.routers.export import export_keyboard, sanitized_filename
 from destinies.bot.streaming import MAX_TELEGRAM_CHARS, render_chunks
 from destinies.db.repository import Repository
 from destinies.export.text import render_txt
@@ -278,9 +278,6 @@ async def _stats(
     await target.answer("\n".join(lines))
 
 
-# ---------- callbacks ----------
-
-
 @router.callback_query(F.data.startswith("1.stories."))
 async def on_stories(
     callback: CallbackQuery, translator: Translator, user: User, repository: Repository
@@ -317,8 +314,6 @@ async def on_story(
     elif action == "read":
         await _read_full(target, translator, user, repository, story_id)
     elif action == "export":
-        from destinies.bot.routers.export import export_keyboard
-
         await target.answer(
             translator.t("settings_export_format"),
             reply_markup=export_keyboard(translator, story_id),

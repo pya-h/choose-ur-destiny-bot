@@ -89,9 +89,6 @@ def _answer_document(message: Any, sent: list[dict[str, Any]]) -> None:
     object.__setattr__(message, "answer_document", answer_document)
 
 
-# ---------- /daily ----------
-
-
 async def test_cmd_daily_starts_date_seeded_challenge(repository: Repository) -> None:
     await repository.upsert_user(1, "p", "P", NOW)
     message, _sent = make_message()
@@ -110,9 +107,9 @@ async def test_cmd_daily_starts_date_seeded_challenge(repository: Repository) ->
     )
     opening_mock = AsyncMock(return_value=result)
 
-    from destinies.bot.routers import play
+    from destinies.bot.routers import daily as daily_router
 
-    with patch.object(play, "run_opening", opening_mock):
+    with patch.object(daily_router, "run_opening", opening_mock):
         await cmd_daily(
             message,
             translator,
@@ -146,9 +143,9 @@ async def test_cmd_daily_second_time_today_blocked(repository: Repository) -> No
 
     opening_mock = AsyncMock(side_effect=AssertionError("must not run twice per day"))
 
-    from destinies.bot.routers import play
+    from destinies.bot.routers import daily as daily_router
 
-    with patch.object(play, "run_opening", opening_mock):
+    with patch.object(daily_router, "run_opening", opening_mock):
         await cmd_daily(
             message,
             TR,
@@ -171,9 +168,9 @@ async def test_cmd_daily_not_recorded_when_opening_fails(repository: Repository)
 
     opening_mock = AsyncMock(return_value=None)
 
-    from destinies.bot.routers import play
+    from destinies.bot.routers import daily as daily_router
 
-    with patch.object(play, "run_opening", opening_mock):
+    with patch.object(daily_router, "run_opening", opening_mock):
         await cmd_daily(
             message,
             TR,
@@ -186,9 +183,6 @@ async def test_cmd_daily_not_recorded_when_opening_fails(repository: Repository)
         )
 
     assert await repository.get_daily_attempt(1, utc_date()) is None
-
-
-# ---------- /quote ----------
 
 
 async def test_cmd_quote_with_args_renders_card(repository: Repository) -> None:
@@ -287,9 +281,6 @@ async def test_on_quote_pick_only_own_story(repository: Repository) -> None:
 
     rendered = "\n".join(str(item["text"]) for item in sent)
     assert TR.t("story_not_found") in rendered
-
-
-# ---------- /search ----------
 
 
 async def test_cmd_search_renders_results_and_read_links(repository: Repository) -> None:

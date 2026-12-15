@@ -13,6 +13,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMar
 
 from destinies.bot.callbacks import decode, encode
 from destinies.bot.i18n import Translator
+from destinies.bot.routers.play import notify_story_achievements, run_opening
 from destinies.db.repository import Repository
 from destinies.story.engine import StoryEngine
 from destinies.story.genres import (
@@ -65,9 +66,6 @@ class NewStory(StatesGroup):
     DIFFICULTY = State()
     SECTION_LENGTH = State()
     CONFIRM = State()
-
-
-# ---------- keyboards ----------
 
 
 def _kb_rows(
@@ -138,9 +136,6 @@ def _choice_keyboard(
     rows = _kb_rows(buttons)
     rows.append(_controls(translator))
     return InlineKeyboardMarkup(inline_keyboard=rows)
-
-
-# ---------- shared renderers ----------
 
 
 async def _render_genre(target: Message, translator: Translator, language: Language) -> None:
@@ -291,9 +286,6 @@ def _callback_part(callback: CallbackQuery) -> str:
     return parsed.part if parsed is not None else ""
 
 
-# ---------- flow ----------
-
-
 @router.message(Command("cancel"))
 async def on_cancel_command(message: Message, translator: Translator, state: FSMContext) -> None:
     await state.clear()
@@ -301,13 +293,8 @@ async def on_cancel_command(message: Message, translator: Translator, state: FSM
 
 
 async def open_new_story(
-    message: Message,
-    user: User,
-    repository: Repository,
-    translator: Translator,
-    state: FSMContext,
+    message: Message, user: User, translator: Translator, state: FSMContext
 ) -> None:
-    _ = repository
     await state.clear()
     await state.set_state(NewStory.GENRE)
     await _render_genre(message, translator, user.preferences.language)
@@ -497,8 +484,6 @@ async def on_confirm(
     setup = _setup_from(user, data)
     await state.clear()
     await target.answer(translator.t("ns_writing"))
-
-    from destinies.bot.routers.play import notify_story_achievements, run_opening
 
     result = await run_opening(
         message=target,

@@ -12,6 +12,7 @@ from aiogram.types import BotCommand, CallbackQuery, Message
 from destinies.bot.callbacks import decode
 from destinies.bot.i18n import Translator, translator_for
 from destinies.bot.keyboards import language_keyboard, main_menu
+from destinies.bot.routers.story_setup import open_new_story
 from destinies.db.repository import Repository
 from destinies.story.models import Language, User
 
@@ -54,9 +55,7 @@ async def start(
         return
 
     if command.args == "new":
-        from destinies.bot.routers.story_setup import open_new_story
-
-        await open_new_story(message, user, repository, translator, state)
+        await open_new_story(message, user, translator, state)
         return
 
     await state.clear()

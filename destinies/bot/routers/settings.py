@@ -18,6 +18,7 @@ from aiogram.types import (
 
 from destinies.bot.callbacks import decode, encode
 from destinies.bot.i18n import Translator
+from destinies.bot.keyboards import language_keyboard
 from destinies.config import ModelRegistry
 from destinies.db.repository import Repository
 from destinies.llm.client import LlmClient
@@ -31,6 +32,7 @@ from destinies.story.models import (
     User,
     UserPreferences,
 )
+from destinies.timeutil import to_iso
 
 router = Router(name="settings")
 
@@ -170,9 +172,6 @@ def _message_of(callback: CallbackQuery) -> Message | None:
     return callback.message if isinstance(callback.message, Message) else None
 
 
-# ---------- sections ----------
-
-
 @router.message(Command("settings"))
 async def cmd_settings(
     message: Message, translator: Translator, user: User, state: FSMContext
@@ -197,14 +196,11 @@ async def on_settings_home(callback: CallbackQuery, translator: Translator, user
 
 @router.callback_query(F.data == encode("set", "language"))
 @router.callback_query(F.data == encode("set", "lang"))
-async def on_language_section(callback: CallbackQuery, translator: Translator, user: User) -> None:
+async def on_language_section(callback: CallbackQuery, translator: Translator) -> None:
     await callback.answer()
-    _ = user
     target = _message_of(callback)
     if target is None:
         return
-    from destinies.bot.keyboards import language_keyboard
-
     await target.answer(translator.t("choose_language"), reply_markup=language_keyboard())
 
 
@@ -386,9 +382,6 @@ async def on_export_set(
     )
 
 
-# ---------- model picker ----------
-
-
 def _health_reason(translator: Translator, state: ModelHealth) -> str:
     match state.status:
         case HealthStatus.UNAUTHORIZED:
@@ -504,16 +497,12 @@ async def on_model_set(
     )
 
 
-# ---------- privacy ----------
-
-
 @router.callback_query(F.data == encode("set", "privacy"))
-async def on_privacy(callback: CallbackQuery, translator: Translator, user: User) -> None:
+async def on_privacy(callback: CallbackQuery, translator: Translator) -> None:
     await callback.answer()
     target = _message_of(callback)
     if target is None:
         return
-    _ = user
     kb = InlineKeyboardMarkup(
         inline_keyboard=[
             [
@@ -555,12 +544,11 @@ async def on_data_export(
 
 
 @router.callback_query(F.data == encode("set", "delete"))
-async def on_delete_all_menu(callback: CallbackQuery, translator: Translator, user: User) -> None:
+async def on_delete_all_menu(callback: CallbackQuery, translator: Translator) -> None:
     await callback.answer()
     target = _message_of(callback)
     if target is None:
         return
-    _ = user
     kb = InlineKeyboardMarkup(
         inline_keyboard=[
             [
@@ -592,8 +580,6 @@ async def on_delete_all_confirm(
 
 
 async def _user_backup(user_id: int, repository: Repository) -> dict[str, object]:
-    from destinies.timeutil import to_iso
-
     user = await repository.get_user(user_id)
     stories = await repository.list_all_stories(user_id)
     story_rows: list[dict[str, object]] = []

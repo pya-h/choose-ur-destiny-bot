@@ -64,7 +64,7 @@ async def test_full_flow_collects_choices_into_a_setup(repository: Repository) -
     state = _state()
     message, _sent = make_message()
 
-    await open_new_story(message, user, repository, TRANSLATOR, state)
+    await open_new_story(message, user, TRANSLATOR, state)
     assert await state.get_state() == NewStory.GENRE
 
     async def click(prefix: str, value: str) -> None:

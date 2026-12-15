@@ -9,8 +9,12 @@ from enum import StrEnum
 
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
-_OPEN = "[[DESTINY_META]]"
-_CLOSE = "[[/DESTINY_META]]"
+# models write the markers with stray spaces or in lowercase; accept both
+_OPEN = re.compile(r"\[\[\s*DESTINY_META\s*\]\]", re.IGNORECASE)
+_CLOSE = re.compile(r"\[\[\s*/\s*DESTINY_META\s*\]\]", re.IGNORECASE)
+_CANONICAL_OPEN = "[[DESTINY_META]]"
+# the longest tail that could still grow into an opening marker
+_MAX_MARKER_LENGTH = 40
 _MAX_META_CHARS = 8_000
 _MAX_FACT_LENGTH = 200
 _MAX_SYNOPSIS_LENGTH = 2_000
@@ -83,31 +87,29 @@ class MetaParser:
             return ""
 
         text = self._pending + chunk
-        marker = text.find(_OPEN)
-        if marker >= 0:
-            self._emitted.append(text[:marker])
-            self._meta_chunks.append(text[marker + len(_OPEN) :][:_MAX_META_CHARS])
+        marker = _OPEN.search(text)
+        if marker is not None:
+            self._emitted.append(text[: marker.start()])
+            self._meta_chunks.append(text[marker.end() :][:_MAX_META_CHARS])
             self._in_meta = True
             self._saw_open = True
             self._pending = ""
-            return text[:marker]
+            return text[: marker.start()]
 
-        hold = len(_OPEN) - 1
-        if len(text) <= hold:
-            self._pending = text
-            return ""
-        self._pending = text[-hold:]
-        visible = text[:-hold]
-        self._emitted.append(visible)
+        hold = _marker_prefix_start(text)
+        self._pending = text[hold:]
+        visible = text[:hold]
+        if visible:
+            self._emitted.append(visible)
         return visible
 
     def finalize(self) -> ParsedSection:
         if self._result is None:
             raw = "".join(self._meta_chunks)[:_MAX_META_CHARS]
             if self._in_meta:
-                closing = raw.find(_CLOSE)
-                if closing >= 0:
-                    raw = raw[:closing]
+                closing = _CLOSE.search(raw)
+                if closing is not None:
+                    raw = raw[: closing.start()]
             visible = "" if self._in_meta else self._pending
             self._result = ParsedSection(
                 prose="".join((*self._emitted, visible)).strip(),
@@ -123,19 +125,36 @@ def parse_section(text: str) -> ParsedSection:
     return parser.finalize()
 
 
-def _parse_meta(raw: str) -> DestinyMeta:
+def _marker_prefix_start(text: str) -> int:
+    """Index where a possible, still incomplete opening marker begins; len(text) if none."""
+    window_start = max(0, len(text) - _MAX_MARKER_LENGTH)
+    for index in range(window_start, len(text)):
+        if text[index] != "[":
+            continue
+        squeezed = "".join(text[index:].split()).upper()
+        if _CANONICAL_OPEN.startswith(squeezed):
+            return index
+    return len(text)
+
+
+def load_json_lenient(raw: str, opener: str, closer: str) -> object | None:
+    """Parse the outermost `opener...closer` value, tolerating code fences and trailing commas."""
     candidate = raw.strip()
     if candidate.startswith("```"):
         candidate = candidate.removeprefix("```json").removeprefix("```")
         candidate = candidate.removesuffix("```").strip()
-    start = candidate.find("{")
-    end = candidate.rfind("}")
+    start = candidate.find(opener)
+    end = candidate.rfind(closer)
     if start < 0 or end <= start:
-        return DestinyMeta()
+        return None
     try:
-        document: object = json.loads(_TRAILING_COMMA.sub(r"\1", candidate[start : end + 1]))
+        return json.loads(_TRAILING_COMMA.sub(r"\1", candidate[start : end + 1]))
     except (ValueError, TypeError):
-        return DestinyMeta()
+        return None
+
+
+def _parse_meta(raw: str) -> DestinyMeta:
+    document = load_json_lenient(raw, "{", "}")
     if not isinstance(document, dict):
         return DestinyMeta()
     try:

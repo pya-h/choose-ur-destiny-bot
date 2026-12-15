@@ -185,9 +185,9 @@ async def test_rate_limit_moves_on_without_retrying(
     assert getattr(fallback, "fallback_from", None) == "gemini:gemini-model"
 
 
-async def test_blocked_fallback_errors_propagate() -> None:
+async def test_content_policy_400_does_not_fall_back() -> None:
     harness = Harness(
-        {"gemini": [[ProviderHTTPError("gemini", 400, "bad request")]]},
+        {"gemini": [[ProviderHTTPError("gemini", 400, "blocked by safety settings")]]},
         max_attempts=1,
     )
 
@@ -196,6 +196,20 @@ async def test_blocked_fallback_errors_propagate() -> None:
 
     assert info.value.status == 400
     assert harness.client.calls == [("gemini", "gemini-model")]
+
+
+async def test_provider_specific_400_falls_back() -> None:
+    harness = Harness(
+        {
+            "gemini": [[ProviderHTTPError("gemini", 400, "unknown field stream_options")]],
+            "groq": [[text("Hello")]],
+        },
+        max_attempts=1,
+    )
+
+    await harness.collect()
+
+    assert [provider for provider, _ in harness.client.calls] == ["gemini", "groq"]
 
 
 async def test_failure_after_partial_text_does_not_fall_back() -> None:

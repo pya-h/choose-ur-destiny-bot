@@ -22,6 +22,7 @@ from destinies.llm.errors import DAILY_BUDGET_EXCEEDED_MESSAGE, REFUSAL_MESSAGE
 from destinies.llm.parser import MetaStatus
 from destinies.llm.types import StreamEvent, TextDelta
 from destinies.story.achievements import achievement_for, evaluate_achievements, list_with_status
+from destinies.story.codex import render_codex
 from destinies.story.engine import (
     EventSink,
     OpeningUndoError,
@@ -600,8 +601,6 @@ async def on_codex(
     if story is None:
         await target.answer(translator.t("no_active_story"))
         return
-    from destinies.story.codex import render_codex
-
     labels = {
         "title": translator.t("codex_title"),
         "protagonist": translator.t("codex_protagonist"),

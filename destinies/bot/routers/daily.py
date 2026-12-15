@@ -10,6 +10,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.types import Message
 
 from destinies.bot.i18n import Translator
+from destinies.bot.routers.play import notify_story_achievements, run_opening
 from destinies.db.repository import Repository
 from destinies.story.daily import daily_challenge
 from destinies.story.engine import StoryEngine
@@ -68,8 +69,6 @@ async def cmd_daily(
         difficulty=user.preferences.difficulty,
         section_length=user.preferences.section_length,
     )
-
-    from destinies.bot.routers.play import notify_story_achievements, run_opening
 
     result = await run_opening(
         message=message,

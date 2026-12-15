@@ -279,7 +279,7 @@ async def test_delete_all_data_with_confirmation(repository: Repository) -> None
     # first press renders confirmation only
     menu_message, _ = make_message()
     confirm_menu, _ = make_callback(encode("set", "delete"), message=menu_message)
-    await settings_router.on_delete_all_menu(confirm_menu, TR, user)
+    await settings_router.on_delete_all_menu(confirm_menu, TR)
     assert await repository.get_story(1, "s1") is not None
 
     confirm_message, _ = make_message()

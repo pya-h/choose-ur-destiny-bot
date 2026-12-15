@@ -115,7 +115,7 @@ async def test_bad_request_is_not_retryable(client: OpenAICompatibleClient) -> N
 
     async with respx.mock:
         respx.post(f"{spec.base_url}/chat/completions").mock(
-            return_value=httpx.Response(400, json={"error": "bad prompt"})
+            return_value=httpx.Response(400, json={"error": "prompt flagged by moderation"})
         )
         with pytest.raises(ProviderHTTPError) as info:
             await _collect(client, spec)

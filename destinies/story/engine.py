@@ -79,6 +79,10 @@ class UndoUnavailableError(Exception):
     pass
 
 
+class OpeningUndoError(UndoUnavailableError):
+    """Undoing the opening would leave an active story with nothing to continue from."""
+
+
 async def _ignore_event(event: StreamEvent) -> None:
     return None
 
@@ -212,6 +216,8 @@ class StoryEngine:
         if not narrators:
             raise UndoUnavailableError("story has no section to undo")
         last = narrators[-1]
+        if last.kind is TurnKind.OPENING:
+            raise OpeningUndoError("the opening cannot be undone")
         first_seq = last.seq
         for turn in turns:
             if turn.kind is TurnKind.ACTION and turn.seq + 1 == last.seq:

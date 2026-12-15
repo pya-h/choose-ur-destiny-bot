@@ -317,6 +317,14 @@ class Repository:
             )
         return tuple(_story_from_row(row) for row in rows_)
 
+    async def list_all_stories(self, user_id: int) -> tuple[Story, ...]:
+        rows_ = await self._db.fetch_all(
+            f"SELECT {_STORY_COLUMNS} FROM stories WHERE user_id = ? "
+            "ORDER BY updated_at DESC, id DESC",
+            (user_id,),
+        )
+        return tuple(_story_from_row(row) for row in rows_)
+
     async def count_stories(self, user_id: int) -> int:
         row = await self._db.fetch_one(
             "SELECT COUNT(*) AS total FROM stories WHERE user_id = ?", (user_id,)
@@ -439,9 +447,15 @@ class Repository:
             (turn_count, word_count, story_id),
         )
 
-    async def distinct_genres(self, user_id: int) -> int:
+    async def distinct_genres(self, user_id: int, among: Sequence[str]) -> int:
+        """Count the distinct genres a user played, limited to `among` (e.g. built-ins)."""
+        if not among:
+            return 0
+        placeholders = ", ".join("?" for _ in among)
         row = await self._db.fetch_one(
-            "SELECT COUNT(DISTINCT genre) AS value FROM stories WHERE user_id = ?", (user_id,)
+            "SELECT COUNT(DISTINCT genre) AS value FROM stories "
+            f"WHERE user_id = ? AND genre IN ({placeholders})",
+            (user_id, *among),
         )
         return rows.integer(row, "value") if row is not None else 0
 

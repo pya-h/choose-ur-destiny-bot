@@ -212,7 +212,7 @@ async def test_recap_uses_synopsis_and_last_two_or_three_beats(repository: Repos
     await repository.upsert_user(1, "p", "P", NOW)
     story = _story("s1", status=StoryStatus.ACTIVE)
     await _make(repository, story)
-    for seq in range(1, 7, 2):
+    for seq in range(1, 9, 2):
         await repository.append_turn(
             story.id,
             seq,
@@ -228,8 +228,38 @@ async def test_recap_uses_synopsis_and_last_two_or_three_beats(repository: Repos
 
     rendered = sent[-1]["text"]
     assert story.synopsis in rendered
-    assert "Beat 3." in rendered
-    assert "Beat 1." not in rendered  # only last 2-3
+    assert all(f"Beat {beat}." in rendered for beat in (2, 3, 4))
+    assert "Beat 1." not in rendered  # only the last three sections
+
+
+def test_pack_messages_joins_sections_and_respects_the_limit() -> None:
+    from destinies.bot.routers.history import pack_messages
+
+    assert pack_messages(["One.", "Two."]) == ["One.\n\nTwo."]
+    packed = pack_messages(["a" * 30, "b" * 30, "c" * 30], limit=70)
+    assert packed == ["a" * 30 + "\n\n" + "b" * 30, "c" * 30]
+    long_section = " ".join(["word"] * 40)
+    assert all(len(message) <= 50 for message in pack_messages([long_section], limit=50))
+
+
+async def test_read_full_sends_a_file_for_long_stories(repository: Repository) -> None:
+    await repository.upsert_user(1, "p", "P", NOW)
+    story = _story("s1", status=StoryStatus.ENDED)
+    await _make(repository, story)
+    for seq in range(1, 13):
+        await repository.append_turn(story.id, seq, TurnKind.NARRATOR, "x " * 2_000, None, NOW)
+    target, sent = make_message()
+    documents: list[object] = []
+
+    async def answer_document(document: object, **kwargs: object) -> None:
+        documents.append(document)
+
+    object.__setattr__(target, "answer_document", answer_document)
+
+    await _read_full(target, TR, _user(), repository, story.id)
+
+    assert len(documents) == 1
+    assert sent == []
 
 
 async def test_read_full_story_sends_only_narrator_rows(repository: Repository) -> None:

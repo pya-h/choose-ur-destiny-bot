@@ -209,5 +209,7 @@
   "daily_budget_exhausted": "Het verzoekbudget van vandaag is op. Probeer het morgen opnieuw.",
   "export_pdf_unavailable": "PDF-export is op deze server nu niet beschikbaar. Kies een ander formaat:",
   "btn_other_formats": "Andere formaten",
-  "story_not_found": "Dat verhaal bestaat niet meer."
+  "story_not_found": "Dat verhaal bestaat niet meer.",
+  "read_sent_as_file": "Dit verhaal is lang, dus hier is het als bestand.",
+  "undo_opening": "De opening kan niet ongedaan worden gemaakt. Beëindig het verhaal en begin een nieuw."
 }

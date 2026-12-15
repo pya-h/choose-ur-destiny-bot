@@ -3,18 +3,28 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 
 from aiogram import F, Router
 from aiogram.filters import Command, CommandObject
 from aiogram.fsm.context import FSMContext
-from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
+from aiogram.types import (
+    BufferedInputFile,
+    CallbackQuery,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    Message,
+)
 
 from destinies.bot.callbacks import decode, encode
+from destinies.bot.flood import with_flood_retry
 from destinies.bot.i18n import Translator
 from destinies.bot.keyboards import back_to_menu
-from destinies.bot.streaming import render_chunks
+from destinies.bot.routers.export import sanitized_filename
+from destinies.bot.streaming import MAX_TELEGRAM_CHARS, render_chunks
 from destinies.db.repository import Repository
+from destinies.export.text import render_txt
 from destinies.story.context import narrator_texts
 from destinies.story.genres import genre_label
 from destinies.story.models import StoryCursor, StoryStatus, TurnKind, User
@@ -23,7 +33,10 @@ from destinies.story.text import has_control_characters
 router = Router(name="history")
 
 PAGE_SIZE = 5
-_READ_PACE_SECONDS = 0.05
+# telegram tolerates about one message per second in a single chat before flood control
+_READ_PACE_SECONDS = 1.0
+# beyond this many messages a file is kinder than a wall of chat
+_READ_MAX_MESSAGES = 10
 _SEARCH_RESULTS_LIMIT = 12
 _MAX_SEARCH_QUERY_LENGTH = 200
 _EXCERPT_LENGTH = 60
@@ -122,7 +135,7 @@ async def _story_view(
 ) -> None:
     story = await repository.get_story(user.user_id, story_id)
     if story is None:
-        await target.answer(translator.t("no_active_story"))
+        await target.answer(translator.t("story_not_found"))
         return
     status = translator.t(_STATUS_KEYS[story.status])
     lines = [
@@ -188,10 +201,9 @@ async def _recap(
 ) -> None:
     story = await repository.get_story(user.user_id, story_id)
     if story is None:
-        await target.answer(translator.t("no_active_story"))
+        await target.answer(translator.t("story_not_found"))
         return
-    turns = await repository.recent_turns(story.id, 3)
-    beats = narrator_texts(turns)
+    beats = narrator_texts(await repository.recent_narrator(story.id, 3))
     if not story.synopsis and not beats:
         await target.answer(translator.t("recap_empty"))
         return
@@ -207,17 +219,42 @@ async def _read_full(
 ) -> None:
     story = await repository.get_story(user.user_id, story_id)
     if story is None:
-        await target.answer(translator.t("no_active_story"))
+        await target.answer(translator.t("story_not_found"))
         return
-    all_turns = await repository.recent_turns(story.id, 1_000_000)
-    narrator_rows = [turn for turn in all_turns if turn.kind in _NARRATOR_KINDS]
-    if not narrator_rows:
+    turns = await repository.all_turns(story.id)
+    sections = [turn.text for turn in turns if turn.kind in _NARRATOR_KINDS and turn.text.strip()]
+    if not sections:
         await target.answer(translator.t("recap_empty"))
         return
-    for row in narrator_rows:
-        for chunk in render_chunks(row.text):
-            await target.answer(chunk)
+    messages = pack_messages(sections)
+    if len(messages) > _READ_MAX_MESSAGES:
+        document = BufferedInputFile(
+            render_txt(story, list(turns)).encode("utf-8"),
+            filename=sanitized_filename(story.title, "txt"),
+        )
+        await target.answer_document(document, caption=translator.t("read_sent_as_file"))
+        return
+    for index, text in enumerate(messages):
+        if index:
             await asyncio.sleep(_READ_PACE_SECONDS)
+        await with_flood_retry(lambda text=text: target.answer(text))
+
+
+def pack_messages(sections: Sequence[str], limit: int = MAX_TELEGRAM_CHARS) -> list[str]:
+    """Join sections into as few Telegram-sized messages as possible, splitting only when needed."""
+    messages: list[str] = []
+    current = ""
+    for section in sections:
+        for piece in render_chunks(section.strip(), max_len=limit):
+            candidate = f"{current}\n\n{piece}" if current else piece
+            if len(candidate.encode("utf-16-le")) // 2 <= limit:
+                current = candidate
+            else:
+                messages.append(current)
+                current = piece
+    if current:
+        messages.append(current)
+    return messages
 
 
 async def _stats(
@@ -236,7 +273,8 @@ async def _stats(
         translator.t("stats_streak", n=stats.current_streak),
     ]
     if stats.favourite_genre:
-        lines.append(translator.t("stats_favourite_genre", genre=stats.favourite_genre))
+        genre = genre_label(stats.favourite_genre, user.preferences.language)
+        lines.append(translator.t("stats_favourite_genre", genre=genre))
     await target.answer("\n".join(lines))
 
 
@@ -306,7 +344,7 @@ async def on_story(
     elif action == "delete_confirm":
         story_check = await repository.get_story(user.user_id, story_id)
         if story_check is None:
-            await target.answer(translator.t("no_active_story"))
+            await target.answer(translator.t("story_not_found"))
             return
         await repository.delete_story(user.user_id, story_id)
         await target.answer(translator.t("delete_done"))

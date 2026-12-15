@@ -56,12 +56,13 @@ async def evaluate_achievements(
     timestamp = now or clock()
     stats = await repository.story_stats(user_id, today=timestamp.date().isoformat())
     already = {achievement.key for achievement in await repository.list_achievements(user_id)}
-    genre_count = await repository.distinct_genres(user_id)
+    built_in = all_genres()
+    genre_count = await repository.distinct_genres(user_id, [genre.value for genre in built_in])
 
     conditions: dict[str, bool] = {
         "first_story": stats.stories_started >= 1,
         "first_ending": stats.stories_finished >= 1,
-        "genre_explorer": genre_count >= len(all_genres()),
+        "genre_explorer": genre_count >= len(built_in),
         "50_turns": stats.total_turns >= 50,
         "10k_words": stats.total_words >= 10_000,
         "brutal_survivor": story.difficulty is Difficulty.BRUTAL

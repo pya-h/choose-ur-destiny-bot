@@ -209,5 +209,7 @@
   "daily_budget_exhausted": "Le budget de requêtes du jour est épuisé. Réessayez demain.",
   "export_pdf_unavailable": "L’export PDF n’est pas disponible sur ce serveur pour le moment. Choisissez un autre format :",
   "btn_other_formats": "Autres formats",
-  "story_not_found": "Cette histoire n’existe plus."
+  "story_not_found": "Cette histoire n’existe plus.",
+  "read_sent_as_file": "Cette histoire est longue, la voici donc sous forme de fichier.",
+  "undo_opening": "L’ouverture ne peut pas être annulée. Terminez l’histoire et commencez-en une nouvelle."
 }

@@ -209,5 +209,7 @@
   "daily_budget_exhausted": "El presupuesto de solicitudes de hoy se agotó. Inténtalo mañana.",
   "export_pdf_unavailable": "La exportación a PDF no está disponible ahora en este servidor. Elige otro formato:",
   "btn_other_formats": "Otros formatos",
-  "story_not_found": "Esa historia ya no existe."
+  "story_not_found": "Esa historia ya no existe.",
+  "read_sent_as_file": "Esta historia es larga, así que aquí la tienes como archivo.",
+  "undo_opening": "La apertura no se puede deshacer. Termina la historia y empieza una nueva."
 }

@@ -22,7 +22,13 @@ from destinies.llm.errors import DAILY_BUDGET_EXCEEDED_MESSAGE, REFUSAL_MESSAGE
 from destinies.llm.parser import MetaStatus
 from destinies.llm.types import StreamEvent, TextDelta
 from destinies.story.achievements import achievement_for, evaluate_achievements, list_with_status
-from destinies.story.engine import EventSink, StoryEngine, TurnResult, UndoUnavailableError
+from destinies.story.engine import (
+    EventSink,
+    OpeningUndoError,
+    StoryEngine,
+    TurnResult,
+    UndoUnavailableError,
+)
 from destinies.story.models import ProviderModel, Story, StorySetup, User
 from destinies.story.text import MAX_ACTION_LENGTH, has_control_characters
 
@@ -367,6 +373,9 @@ async def on_undo(
         return
     try:
         await engine.undo(story)
+    except OpeningUndoError:
+        await target.answer(translator.t("undo_opening"))
+        return
     except UndoUnavailableError:
         await target.answer(translator.t("undo_unavailable"))
         return

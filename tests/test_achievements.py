@@ -116,6 +116,18 @@ async def test_abandoned_story_does_not_unlock_first_ending(
     assert "first_ending" not in unlocked
 
 
+async def test_custom_genres_do_not_count_towards_genre_explorer(
+    repository_with_user: Repository,
+) -> None:
+    for index in range(len(all_genres())):
+        await repository_with_user.create_story(
+            _story(story_id=f"c{index}", genre=f"custom {index}")
+        )
+
+    built_in = [genre.value for genre in all_genres()]
+    assert await repository_with_user.distinct_genres(1, built_in) == 0
+
+
 async def test_genre_explorer_unlocks(repository_with_user: Repository) -> None:
     for genre in all_genres():
         await repository_with_user.create_story(_story(story_id=genre.value, genre=genre.value))

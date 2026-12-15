@@ -11,8 +11,10 @@ from dataclasses import dataclass, field
 from typing import Protocol
 
 from aiogram import Bot
-from aiogram.exceptions import TelegramBadRequest, TelegramRetryAfter
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.types import Message
+
+from destinies.bot.flood import with_flood_retry as _retry
 
 logger = logging.getLogger(__name__)
 
@@ -72,17 +74,6 @@ async def _send_typing(bot: Bot, chat_id: int) -> None:
 
 async def _delete(bot: Bot, chat_id: int, message_id: int) -> None:
     await bot.delete_message(chat_id=chat_id, message_id=message_id)
-
-
-async def _retry[T](operation: Callable[[], Awaitable[T]]) -> T:
-    while True:
-        try:
-            return await operation()
-        except TelegramRetryAfter as error:
-            logger.warning(
-                "telegram flood control; waiting", extra={"retry_after": error.retry_after}
-            )
-            await asyncio.sleep(error.retry_after)
 
 
 def _is_not_modified(error: TelegramBadRequest) -> bool:

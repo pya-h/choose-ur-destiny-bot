@@ -209,5 +209,7 @@
   "daily_budget_exhausted": "Das heutige Anfragekontingent ist aufgebraucht. Versuche es morgen erneut.",
   "export_pdf_unavailable": "Der PDF-Export ist auf diesem Server gerade nicht verfügbar. Wähle ein anderes Format:",
   "btn_other_formats": "Andere Formate",
-  "story_not_found": "Diese Geschichte gibt es nicht mehr."
+  "story_not_found": "Diese Geschichte gibt es nicht mehr.",
+  "read_sent_as_file": "Diese Geschichte ist lang, deshalb kommt sie als Datei.",
+  "undo_opening": "Der Anfang lässt sich nicht rückgängig machen. Beende die Geschichte und starte eine neue."
 }

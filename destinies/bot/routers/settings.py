@@ -595,10 +595,10 @@ async def _user_backup(user_id: int, repository: Repository) -> dict[str, object
     from destinies.timeutil import to_iso
 
     user = await repository.get_user(user_id)
-    stories = await repository.list_stories(user_id, 1_000_000)
+    stories = await repository.list_all_stories(user_id)
     story_rows: list[dict[str, object]] = []
     for story in stories:
-        turns = await repository.recent_turns(story.id, 1_000_000)
+        turns = await repository.all_turns(story.id)
         story_rows.append(
             {
                 "id": story.id,

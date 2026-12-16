@@ -45,6 +45,7 @@ _LENGTH_LABELS = tuple(
 )
 _EXPORT_LABELS = tuple((x.value, f"export_format_{x.value}") for x in ExportFormat)
 _STREAM_MODE_LABELS = tuple((x.value, f"stream_mode_{x.value}") for x in StreamMode)
+_DIGEST_LABELS = (("on", "digest_opt_in"), ("off", "digest_off"))
 
 _SETTINGS_SECTIONS = (
     ("settings_language", "language"),
@@ -55,6 +56,7 @@ _SETTINGS_SECTIONS = (
     ("settings_model", "model"),
     ("settings_streaming", "streaming"),
     ("settings_export_format", "export"),
+    ("settings_digest", "digest"),
     ("settings_privacy", "privacy"),
 )
 
@@ -78,6 +80,8 @@ def render_settings(translator: Translator, user: User) -> str:
         + f": {translator.t(f'stream_mode_{prefs.stream_mode.value}')}",
         translator.t("settings_export_format")
         + f": {translator.t(f'export_format_{prefs.export_format.value}')}",
+        translator.t("settings_digest")
+        + f": {translator.t('digest_opt_in' if user.digest_opt_in else 'digest_off')}",
         "",
         translator.t("settings_language_note"),
     ]
@@ -194,6 +198,47 @@ async def on_menu_settings(callback: CallbackQuery, translator: Translator, user
 async def on_settings_home(callback: CallbackQuery, translator: Translator, user: User) -> None:
     await callback.answer()
     await render_main(callback, translator, user)
+
+
+@router.callback_query(F.data == encode("set", "digest"))
+async def on_digest_menu(callback: CallbackQuery, translator: Translator, user: User) -> None:
+    target = _message_of(callback)
+    if target is None:
+        return
+    await target.answer(
+        translator.t("settings_digest"),
+        reply_markup=_choice_keyboard(
+            translator,
+            "set",
+            "digest",
+            _DIGEST_LABELS,
+            current="on" if user.digest_opt_in else "off",
+        ),
+    )
+
+
+@router.callback_query(F.data.startswith("1.set.digest."))
+async def on_digest_set(
+    callback: CallbackQuery, translator: Translator, repository: Repository, user: User
+) -> None:
+    await callback.answer()
+    value = _callback_value(callback)
+    enabled = value == "on"
+    if not await repository.set_digest_opt_in(user.user_id, enabled):
+        await _stale(callback, translator)
+        return
+    updated = replace(user, digest_opt_in=enabled)
+    await _save(repository, updated, updated.preferences)
+    await render_main(callback, translator, updated)
+
+
+@router.callback_query(F.data.startswith("1.digest."))
+async def on_digest_opt_out(
+    callback: CallbackQuery, translator: Translator, user: User, repository: Repository
+) -> None:
+    await callback.answer()
+    if not await repository.set_digest_opt_in(user.user_id, False):
+        await _stale(callback, translator)
 
 
 @router.callback_query(F.data == encode("set", "language"))

@@ -6,6 +6,7 @@ import logging
 
 from aiogram import Bot, Dispatcher
 
+from destinies.bot.digest import WeeklyDigestScheduler
 from destinies.bot.middlewares import ErrorBoundaryMiddleware, UserMiddleware
 from destinies.bot.routers import (
     buttons,
@@ -58,6 +59,7 @@ async def run_bot(settings: Settings | None = None) -> None:
 
     bot = Bot(token=settings.telegram_bot_token.get_secret_value())
 
+    digest_scheduler = WeeklyDigestScheduler(repository, bot)
     try:
         await bot.delete_webhook(drop_pending_updates=settings.drop_pending_updates)
         bot_username = settings.telegram_bot_username or (await bot.me()).username or ""
@@ -71,6 +73,7 @@ async def run_bot(settings: Settings | None = None) -> None:
         )
         await onboarding.register_all_commands(bot)
         await onboarding.set_command_menu_button(bot)
+        await digest_scheduler.start()
         await llm.health.refresh(llm.client, llm.registry.models)
         logger.info("bot starting", extra={"event": "bot_start"})
         await dispatcher.start_polling(  # pyright: ignore[reportUnknownMemberType]  # aiogram **kwargs: Any
@@ -81,6 +84,7 @@ async def run_bot(settings: Settings | None = None) -> None:
             tasks_shutdown_timeout=5.0,
         )
     finally:
+        await digest_scheduler.stop()
         await sessions.cancel_active()
         await bot.session.close()
         await llm.client.aclose()

@@ -260,5 +260,10 @@
   "branch_created": "Branche créée depuis la section {seq}.",
   "branch_empty": "Aucune section à choisir.",
   "branch_invalid": "Cette section n’est pas disponible.",
-  "btn_play_own": "Joue le tien"
+  "btn_play_own": "Joue le tien",
+  "settings_digest": "Digest hebdomadaire",
+  "digest_opt_in": "O",
+  "digest_off": "Dés",
+  "digest_title": "Digest hebdomadaire",
+  "digest_opt_out_button": "Se désabonner du digest hebdomadaire"
 }

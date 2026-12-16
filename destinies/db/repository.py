@@ -41,7 +41,7 @@ _TURN_COLUMNS = "id, story_id, seq, kind, text, meta_json, created_at"
 _USER_COLUMNS = (
     "user_id, username, first_name, language, pov, tone, difficulty, section_length, "
     "preferred_provider, preferred_model, created_at, last_seen_at, onboarded, "
-    "export_format, stream_mode"
+    "export_format, stream_mode, digest_opt_in"
 )
 
 _STORY_VALUES = (
@@ -199,6 +199,27 @@ class Repository:
             ),
         )
         return changed > 0
+
+    async def set_digest_opt_in(self, user_id: int, enabled: bool) -> bool:
+        changed = await self._db.execute(
+            "UPDATE users SET digest_opt_in = ? WHERE user_id = ?",
+            (int(enabled), user_id),
+        )
+        return changed > 0
+
+    async def list_digest_users(self) -> tuple[User, ...]:
+        rows_ = await self._db.fetch_all(
+            f"SELECT {_USER_COLUMNS} FROM users WHERE digest_opt_in = 1"
+        )
+        return tuple(_user_from_row(row) for row in rows_)
+
+    async def list_unfinished_stories(self, user_id: int) -> tuple[Story, ...]:
+        rows_ = await self._db.fetch_all(
+            f"SELECT {_STORY_COLUMNS} FROM stories "
+            "WHERE user_id = ? AND status = ? ORDER BY updated_at DESC, id DESC",
+            (user_id, StoryStatus.ACTIVE.value),
+        )
+        return tuple(_story_from_row(row) for row in rows_)
 
     async def delete_user(self, user_id: int) -> bool:
         deleted = await self._db.execute("DELETE FROM users WHERE user_id = ?", (user_id,))
@@ -691,6 +712,7 @@ def _user_from_row(row: sqlite3.Row) -> User:
         created_at=rows.timestamp(row, "created_at"),
         last_seen_at=rows.timestamp(row, "last_seen_at"),
         onboarded=rows.integer(row, "onboarded") == 1,
+        digest_opt_in=rows.integer(row, "digest_opt_in") == 1,
     )
 
 

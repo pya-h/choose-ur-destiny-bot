@@ -173,6 +173,10 @@ _SCHEMA_V10: tuple[str, ...] = (
     "ALTER TABLE stories ADD COLUMN forked_at_seq INTEGER",
 )
 
+_SCHEMA_V11: tuple[str, ...] = (
+    "ALTER TABLE users ADD COLUMN digest_opt_in INTEGER NOT NULL DEFAULT 0",
+)
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(version=1, statements=_SCHEMA_V1),
     Migration(version=2, statements=_SCHEMA_V2),
@@ -184,6 +188,7 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(version=8, statements=_SCHEMA_V8),
     Migration(version=9, statements=_SCHEMA_V9),
     Migration(version=10, statements=_SCHEMA_V10),
+    Migration(version=11, statements=_SCHEMA_V11),
 )
 
 

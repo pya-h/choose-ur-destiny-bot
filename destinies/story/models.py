@@ -164,6 +164,7 @@ class User:
     created_at: datetime
     last_seen_at: datetime
     onboarded: bool = False
+    digest_opt_in: bool = False
 
 
 @dataclass(frozen=True, slots=True)

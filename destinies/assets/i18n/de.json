@@ -260,5 +260,10 @@
   "branch_created": "Verzweigung aus Abschnitt {seq} erstellt.",
   "branch_empty": "Keine Abschnitte zum Auswählen.",
   "branch_invalid": "Dieser Abschnitt ist nicht verfügbar.",
-  "btn_play_own": "Mach dein eigenes"
+  "btn_play_own": "Mach dein eigenes",
+  "settings_digest": "Wöchentlicher Digest",
+  "digest_opt_in": "Ein",
+  "digest_off": "Aus",
+  "digest_title": "Wöchentlicher Digest",
+  "digest_opt_out_button": "Wöchentlichen Digest deaktivieren"
 }

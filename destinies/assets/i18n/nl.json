@@ -260,5 +260,10 @@
   "branch_created": "Vertak gemaakt van deel {seq}.",
   "branch_empty": "Geen delen om te maken.",
   "branch_invalid": "Dit deel is niet beschikbaar.",
-  "btn_play_own": "Speel jezelf"
+  "btn_play_own": "Speel jezelf",
+  "settings_digest": "Wekeelijks digest",
+  "digest_opt_in": "Aan",
+  "digest_off": "Uit",
+  "digest_title": "Wekeelijks digest",
+  "digest_opt_out_button": "Uit van wekeelijks digest"
 }

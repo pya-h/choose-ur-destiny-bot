@@ -260,5 +260,10 @@
   "branch_created": "Branch created from section {seq}.",
   "branch_empty": "No sections to branch from.",
   "branch_invalid": "That section is not available.",
-  "btn_play_own": "Play your own"
+  "btn_play_own": "Play your own",
+  "settings_digest": "Weekly digest",
+  "digest_opt_in": "On",
+  "digest_off": "Off",
+  "digest_title": "Weekly digest",
+  "digest_opt_out_button": "Opt out of weekly digest"
 }

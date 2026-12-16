@@ -260,5 +260,10 @@
   "branch_created": "Rama creada desde la parte {seq}.",
   "branch_empty": "No hay partes para elegir.",
   "branch_invalid": "Esa parte no está disponible.",
-  "btn_play_own": "Juega tú"
+  "btn_play_own": "Juega tú",
+  "settings_digest": "Digest semanal",
+  "digest_opt_in": "Sí",
+  "digest_off": "No",
+  "digest_title": "Digest semanal",
+  "digest_opt_out_button": "Optar por fuera del digest semanal"
 }

@@ -1,0 +1,103 @@
+"""Weekly digest of unfinished stories for opted-in users."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING
+
+from aiogram import Bot
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+
+from destinies.bot.callbacks import encode
+from destinies.bot.i18n import Translator, translator_for
+from destinies.db.repository import Repository
+from destinies.story.models import Story, User
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+WEEK = timedelta(days=7)
+MAX_DIGEST_STORIES = 5
+
+
+class WeeklyDigestScheduler:
+    """Send at most one digest message per user per week."""
+
+    def __init__(
+        self,
+        repository: Repository,
+        bot: Bot,
+        *,
+        clock: Callable[[], datetime] | None = None,
+        interval: timedelta = WEEK,
+    ) -> None:
+        self._repository = repository
+        self._bot = bot
+        self._clock = clock or (lambda: datetime.now(UTC))
+        self._interval = interval
+        self._task: asyncio.Task[None] | None = None
+        self._last_sent: dict[int, datetime] = {}
+
+    async def start(self) -> None:
+        if self._task is None or self._task.done():
+            self._task = asyncio.create_task(self._loop())
+
+    async def stop(self) -> None:
+        if self._task is not None:
+            self._task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._task
+            self._task = None
+
+    async def _loop(self) -> None:
+        while True:
+            await self.run_digest()
+            await asyncio.sleep(self._interval.total_seconds())
+
+    async def run_digest(self, now: datetime | None = None) -> int:
+        """Send the digest for every opted-in user with an unfinished story.
+
+        A user never receives more than one message per `interval`. When `now`
+        is omitted the injected clock is used.
+        """
+        if now is None:
+            now = self._clock()
+        sent = 0
+        for user in await self._repository.list_digest_users():
+            last = self._last_sent.get(user.user_id)
+            if last is not None and now - last < self._interval:
+                continue
+            stories = await self._repository.list_unfinished_stories(user.user_id)
+            if not stories:
+                continue
+            await self._send_digest(user, stories)
+            self._last_sent[user.user_id] = now
+            sent += 1
+        return sent
+
+    async def _send_digest(self, user: User, stories: tuple[Story, ...]) -> None:
+        translator: Translator = translator_for(user.preferences.language)
+        lines = [translator.t("digest_title")]
+        buttons: list[InlineKeyboardButton] = []
+        for story in stories[:MAX_DIGEST_STORIES]:
+            lines.append(story.title)
+            buttons.append(
+                InlineKeyboardButton(
+                    text=translator.t("btn_continue"),
+                    callback_data=encode("menu", "continue", story.id),
+                )
+            )
+        buttons.append(
+            InlineKeyboardButton(
+                text=translator.t("digest_opt_out_button"),
+                callback_data=encode("digest", "opt_out"),
+            )
+        )
+        rows = [[button] for button in buttons]
+        await self._bot.send_message(
+            chat_id=user.user_id,
+            text="\n\n".join(lines),
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
+        )

@@ -260,5 +260,10 @@
   "branch_created": "شاخه از بخش {seq} ساخته شد.",
   "branch_empty": "هیچ بخشی برای منشأ وجود ندارد.",
   "branch_invalid": "این بخش در دسترس نیست.",
-  "btn_play_own": "بازی خودت"
+  "btn_play_own": "بازی خودت",
+  "settings_digest": "فیلیتر هفتگی",
+  "digest_opt_in": "روشن",
+  "digest_off": "خاموش",
+  "digest_title": "فیلیتر هفتگی",
+  "digest_opt_out_button": "خارج از فیلیتر هفتگی"
 }

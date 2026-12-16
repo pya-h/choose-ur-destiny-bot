@@ -1,6 +1,7 @@
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
 from destinies.config import (
     ConfigurationError,
@@ -20,6 +21,11 @@ def test_defaults() -> None:
     assert settings.database_path.name == "destinies.db"
     assert settings.max_output_tokens == 600
     assert settings.ollama_models == []
+
+
+def test_stream_maximum_interval_must_not_precede_minimum() -> None:
+    with pytest.raises(ValidationError, match="STREAM_MAX_INTERVAL_SECONDS"):
+        settings_with(stream_min_interval_seconds=2.0, stream_max_interval_seconds=1.0)
 
 
 def test_env_csv_parsing(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

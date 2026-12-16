@@ -355,6 +355,18 @@ async def cmd_stats(
     await _stats(message, translator, user, repository)
 
 
+@router.message(Command("stories"))
+async def cmd_stories(
+    message: Message,
+    translator: Translator,
+    user: User,
+    repository: Repository,
+    state: FSMContext,
+) -> None:
+    await state.clear()
+    await show_stories(message, translator, user, repository)
+
+
 @router.message(Command("search"))
 async def cmd_search(
     message: Message,

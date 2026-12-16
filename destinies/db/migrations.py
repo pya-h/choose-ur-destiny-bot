@@ -145,12 +145,18 @@ _SCHEMA_V5: tuple[str, ...] = (
     """,
 )
 
+_SCHEMA_V6: tuple[str, ...] = (
+    "ALTER TABLE users ADD COLUMN stream_mode TEXT NOT NULL DEFAULT 'live'",
+    "UPDATE users SET stream_mode = CASE WHEN streaming = 1 THEN 'live' ELSE 'off' END",
+)
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(version=1, statements=_SCHEMA_V1),
     Migration(version=2, statements=_SCHEMA_V2),
     Migration(version=3, statements=_SCHEMA_V3),
     Migration(version=4, statements=_SCHEMA_V4),
     Migration(version=5, statements=_SCHEMA_V5),
+    Migration(version=6, statements=_SCHEMA_V6),
 )
 
 

@@ -7,9 +7,9 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
-from typing import Annotated, cast
+from typing import Annotated, Self, cast
 
-from pydantic import Field, SecretStr, field_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 from destinies.logging_setup import LogFormat, LogLevel
@@ -152,8 +152,9 @@ class Settings(BaseSettings):
     max_output_tokens: int = Field(default=600, ge=1)
     daily_request_budget: int = Field(default=0, ge=0)
 
-    stream_min_chars: int = Field(default=48, ge=1)
-    stream_interval_seconds: float = Field(default=1.2, gt=0)
+    stream_sentences: int = Field(default=2, ge=1)
+    stream_min_interval_seconds: float = Field(default=1.0, gt=0)
+    stream_max_interval_seconds: float = Field(default=3.0, gt=0)
     drop_pending_updates: bool = False
 
     # per-provider extra request fields, keyed by provider name: {"groq":{"top_p":0.9}}
@@ -170,6 +171,14 @@ class Settings(BaseSettings):
     llm_read_timeout_seconds: float = Field(default=120.0, gt=0)
     health_cache_seconds: float = Field(default=600.0, ge=0)
     health_probe_timeout_seconds: float = Field(default=10.0, gt=0)
+
+    @model_validator(mode="after")
+    def validate_stream_timing(self) -> Self:
+        if self.stream_max_interval_seconds < self.stream_min_interval_seconds:
+            raise ValueError(
+                "STREAM_MAX_INTERVAL_SECONDS must be at least STREAM_MIN_INTERVAL_SECONDS"
+            )
+        return self
 
     @field_validator(
         "llm_providers",

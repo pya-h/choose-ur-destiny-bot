@@ -79,7 +79,7 @@ async def cmd_daily(
         bot=bot,
         config=play_config,
         preferred=user.preferences.preferred,
-        streaming=user.preferences.streaming,
+        stream_mode=user.preferences.stream_mode,
     )
     if result is not None and result.persisted:
         recorded = await repository.record_daily_attempt(

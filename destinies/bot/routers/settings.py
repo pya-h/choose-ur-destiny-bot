@@ -28,6 +28,7 @@ from destinies.story.models import (
     Difficulty,
     ExportFormat,
     SectionLength,
+    StreamMode,
     Tone,
     User,
     UserPreferences,
@@ -43,6 +44,7 @@ _LENGTH_LABELS = tuple(
     (x.value, f"length_{x.value}", f"{x.word_range[0]}-{x.word_range[1]}") for x in SectionLength
 )
 _EXPORT_LABELS = tuple((x.value, f"export_format_{x.value}") for x in ExportFormat)
+_STREAM_MODE_LABELS = tuple((x.value, f"stream_mode_{x.value}") for x in StreamMode)
 
 _SETTINGS_SECTIONS = (
     ("settings_language", "language"),
@@ -73,7 +75,7 @@ def render_settings(translator: Translator, user: User) -> str:
         + f": {translator.t(f'length_{prefs.section_length.value}')}",
         translator.t("settings_model") + f": {model}",
         translator.t("settings_streaming")
-        + f": {translator.t('streaming_on' if prefs.streaming else 'streaming_off')}",
+        + f": {translator.t(f'stream_mode_{prefs.stream_mode.value}')}",
         translator.t("settings_export_format")
         + f": {translator.t(f'export_format_{prefs.export_format.value}')}",
         "",
@@ -333,16 +335,38 @@ async def on_length_set(
 
 
 @router.callback_query(F.data == encode("set", "streaming"))
-async def on_streaming(
+async def on_streaming(callback: CallbackQuery, translator: Translator, user: User) -> None:
+    await callback.answer()
+    target = _message_of(callback)
+    if target is None:
+        return
+    await target.answer(
+        translator.t("settings_streaming"),
+        reply_markup=_choice_keyboard(
+            translator,
+            "set",
+            "streaming",
+            _STREAM_MODE_LABELS,
+            current=user.preferences.stream_mode.value,
+        ),
+    )
+
+
+@router.callback_query(F.data.startswith("1.set.streaming."))
+async def on_stream_mode_set(
     callback: CallbackQuery, translator: Translator, user: User, repository: Repository
 ) -> None:
     await callback.answer()
+    value = _callback_value(callback)
+    if value not in {mode.value for mode in StreamMode}:
+        await _stale(callback, translator)
+        return
     await _replace_and_render(
         callback,
         translator,
         repository,
         user,
-        replace(user.preferences, streaming=not user.preferences.streaming),
+        replace(user.preferences, stream_mode=StreamMode(value)),
     )
 
 
@@ -630,7 +654,7 @@ async def _user_backup(user_id: int, repository: Repository) -> dict[str, object
             "section_length": prefs.section_length.value,
             "preferred_provider": prefs.preferred_provider,
             "preferred_model": prefs.preferred_model,
-            "streaming": prefs.streaming,
+            "stream_mode": prefs.stream_mode.value,
             "export_format": prefs.export_format.value,
         }
     return {

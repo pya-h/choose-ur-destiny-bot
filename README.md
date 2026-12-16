@@ -5,8 +5,8 @@ the bot writes a scene, and you type whatever you want to do next. There are no
 fixed choice lists and no "press 1 to attack": the narrator reacts to free-form
 actions, one short section at a time.
 
-**Status: playable.** All planned phases (0-14) are implemented and tested:
-the bot, the creative features, hardening/CI and deployment docs.
+**Status: playable.** Phases 0-14 are complete; the v0.2 improvement plan is
+in progress.
 
 ## Requirements
 
@@ -17,7 +17,9 @@ the bot, the creative features, hardening/CI and deployment docs.
 ## Features
 
 - Free-form actions with off-story actions rejected; one short section at a time.
-- Streaming story sections (typing effect), undo, recap ("Previously on…").
+- Live story drafts in private chats, with sentence-paced edit fallback and a
+  final-only mode; undo and recap ("Previously on…"). Live is the default;
+  Telegram draft Stop and `/stop` cancel an active generation.
 - Suggest, Surprise me, Codex.
 - Typographic cover image (PNG; embedded in PDF/EPUB exports).
 - Achievements: first story, first ending, genre explorer, 50 turns, 10k words,
@@ -39,13 +41,17 @@ the bot, the creative features, hardening/CI and deployment docs.
 |---|---|
 | `/start` | Onboarding or the main menu |
 | `/menu` | Main menu (New story, Continue, My stories, Settings, Help, About) |
+| `/new` | Start the new-story setup |
+| `/random` | Start setup with a random genre and suggested premise |
 | `/continue` | Resume the active story with a recap |
+| `/stories` | Open story history |
+| `/codex` | View the active story's canon facts |
 | `/help` | How free-form play works |
 | `/about` | About the bot, privacy note |
 | `/language` | Change UI and story language |
 | `/settings` | Defaults (POV, tone, difficulty, section length), model, streaming, export format, data export/delete |
 | `/stats` | Stories started/finished, turns, words, favourite genre, streak |
-| `/stop` | End the current story (with confirmation) |
+| `/stop` | Stop an active generation, or end the current story (with confirmation) |
 | `/export` | Export a story as PDF, EPUB, Markdown or TXT |
 | `/cover` | Send the typographic cover as a PNG |
 | `/achievements` | List achievements with unlocked/locked status |
@@ -85,7 +91,8 @@ important ones; `.env.example` documents every variable:
 | `DAILY_REQUEST_BUDGET` | `0` | Optional cap on accepted LLM requests per UTC day; 0 = off |
 | `CONTEXT_TURNS` | `8` | Recent turns sent verbatim to the model |
 | `MAX_OUTPUT_TOKENS` | `600` | Output reservation per turn |
-| `STREAM_MIN_CHARS` / `STREAM_INTERVAL_SECONDS` | `48` / `1.2` | Streaming edit cadence |
+| `STREAM_SENTENCES` | `2` | Complete sentences per stream update |
+| `STREAM_MIN_INTERVAL_SECONDS` / `STREAM_MAX_INTERVAL_SECONDS` | `1.0` / `3.0` | Minimum and forced update intervals |
 | `LLM_MAX_ATTEMPTS` / `LLM_*_TIMEOUT_SECONDS` | see `.env.example` | Retries, backoff and timeouts |
 | `HEALTH_CACHE_SECONDS` / `HEALTH_PROBE_TIMEOUT_SECONDS` | `600` / `10` | Health probe cache and timeout |
 | `DROP_PENDING_UPDATES` | `false` | Drop queued updates on startup |
@@ -202,7 +209,7 @@ To restore, stop the bot and replace `data/destinies.db` (and remove any
 | Path | Purpose |
 |---|---|
 | `destinies/` | bot package |
-| `destinies/bot/` | aiogram wiring, routers, streaming edits |
+| `destinies/bot/` | aiogram wiring, routers, draft/edit stream renderers |
 | `destinies/llm/` | OpenAI-compatible streaming client and provider router |
 | `destinies/story/` | story state, prompts, context assembly, achievements, daily seed |
 | `destinies/db/` | SQLite connection, migrations, queries |

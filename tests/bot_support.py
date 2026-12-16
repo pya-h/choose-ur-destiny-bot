@@ -52,9 +52,29 @@ def make_callback(
 
 class FakeBot:
     def __init__(self) -> None:
-        self.command_sets: list[tuple[str | None, list[Any]]] = []
+        self.command_sets: list[tuple[Any, str | None, list[Any]]] = []
+        self.command_reads: list[tuple[Any, str | None]] = []
+        self.menu_button_sets: list[Any] = []
+        self.commands_by_scope: dict[tuple[str, str | None], list[Any]] = {}
+        self.omit_last_registered_command = False
 
     async def set_my_commands(self, commands: Any, **kwargs: Any) -> bool:
+        scope = kwargs.get("scope")
         language_code = kwargs.get("language_code")
-        self.command_sets.append((language_code, list(commands)))
+        self.command_sets.append((scope, language_code, list(commands)))
+        scope_name = type(scope).__name__
+        self.commands_by_scope[(scope_name, language_code)] = list(commands)
+        return True
+
+    async def get_my_commands(self, **kwargs: Any) -> list[Any]:
+        scope = kwargs.get("scope")
+        language_code = kwargs.get("language_code")
+        self.command_reads.append((scope, language_code))
+        commands = self.commands_by_scope[(type(scope).__name__, language_code)]
+        if self.omit_last_registered_command:
+            return commands[:-1]
+        return list(commands)
+
+    async def set_chat_menu_button(self, **kwargs: Any) -> bool:
+        self.menu_button_sets.append(kwargs.get("menu_button"))
         return True

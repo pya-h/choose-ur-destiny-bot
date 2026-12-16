@@ -22,6 +22,7 @@ async def test_build_dispatcher_registers_routers_and_middleware(repository: Rep
     update_types = dispatcher.resolve_used_update_types()
     assert "message" in update_types
     assert "callback_query" in update_types
+    assert "stopped_message_generation" in update_types
 
     middleware_names = {
         type(m).__name__

@@ -7,7 +7,8 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from aiogram import BaseMiddleware
-from aiogram.types import CallbackQuery, Message, TelegramObject
+from aiogram.enums import ChatType
+from aiogram.types import CallbackQuery, Message, MessageGenerationStopped, TelegramObject
 from aiogram.types import User as TelegramUser
 
 from destinies.bot.i18n import translator_for
@@ -31,6 +32,11 @@ class UserMiddleware(BaseMiddleware):
     async def __call__(self, handler: Handler, event: TelegramObject, data: dict[str, Any]) -> Any:
         from_user = _event_from_user(event)
         if from_user is None:
+            stopped = _stopped_message_generation(event)
+            if stopped is not None and stopped.chat.type == ChatType.PRIVATE:
+                session = self._sessions.get_existing(stopped.chat.id)
+                if session is not None:
+                    data["session"] = session
             return await handler(event, data)
         user_id = from_user.id
         username = from_user.username
@@ -73,6 +79,13 @@ def _event_from_user(event: TelegramObject) -> TelegramUser | None:
             if isinstance(found, TelegramUser):
                 return found
     return None
+
+
+def _stopped_message_generation(event: TelegramObject) -> MessageGenerationStopped | None:
+    if isinstance(event, MessageGenerationStopped):
+        return event
+    stopped = getattr(event, "stopped_message_generation", None)
+    return stopped if isinstance(stopped, MessageGenerationStopped) else None
 
 
 def _user_id(event: TelegramObject) -> int | None:

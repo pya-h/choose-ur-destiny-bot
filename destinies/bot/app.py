@@ -48,8 +48,9 @@ async def run_bot(settings: Settings | None = None) -> None:
 
     play_config = PlayConfig(
         cooldown_seconds=settings.per_user_cooldown_seconds,
-        stream_min_chars=settings.stream_min_chars,
-        stream_interval_seconds=settings.stream_interval_seconds,
+        stream_sentences=settings.stream_sentences,
+        stream_min_interval_seconds=settings.stream_min_interval_seconds,
+        stream_max_interval_seconds=settings.stream_max_interval_seconds,
     )
     sessions = SessionRegistry()
 
@@ -61,6 +62,7 @@ async def run_bot(settings: Settings | None = None) -> None:
     try:
         await bot.delete_webhook(drop_pending_updates=settings.drop_pending_updates)
         await onboarding.register_all_commands(bot)
+        await onboarding.set_command_menu_button(bot)
         await llm.health.refresh(llm.client, llm.registry.models)
         logger.info("bot starting", extra={"event": "bot_start"})
         await dispatcher.start_polling(  # pyright: ignore[reportUnknownMemberType]  # aiogram **kwargs: Any

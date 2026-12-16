@@ -22,6 +22,7 @@ from destinies.story.models import (
     Story,
     StoryCursor,
     StoryStatus,
+    StreamMode,
     Tone,
     Turn,
     TurnKind,
@@ -38,8 +39,8 @@ _STORY_COLUMNS = (
 _TURN_COLUMNS = "id, story_id, seq, kind, text, meta_json, created_at"
 _USER_COLUMNS = (
     "user_id, username, first_name, language, pov, tone, difficulty, section_length, "
-    "preferred_provider, preferred_model, streaming, created_at, last_seen_at, onboarded, "
-    "export_format"
+    "preferred_provider, preferred_model, created_at, last_seen_at, onboarded, "
+    "export_format, stream_mode"
 )
 
 _STORY_VALUES = (
@@ -175,7 +176,7 @@ class Repository:
             """
             UPDATE users
             SET language = ?, pov = ?, tone = ?, difficulty = ?, section_length = ?,
-                preferred_provider = ?, preferred_model = ?, streaming = ?, export_format = ?
+                preferred_provider = ?, preferred_model = ?, export_format = ?, stream_mode = ?
             WHERE user_id = ?
             """,
             (
@@ -186,8 +187,8 @@ class Repository:
                 preferences.section_length.value,
                 preferences.preferred_provider,
                 preferences.preferred_model,
-                int(preferences.streaming),
                 preferences.export_format.value,
+                preferences.stream_mode.value,
                 user_id,
             ),
         )
@@ -659,7 +660,7 @@ def _user_from_row(row: sqlite3.Row) -> User:
         section_length=SectionLength(rows.text(row, "section_length")),
         preferred_provider=rows.optional_text(row, "preferred_provider"),
         preferred_model=rows.optional_text(row, "preferred_model"),
-        streaming=rows.integer(row, "streaming") == 1,
+        stream_mode=StreamMode(rows.text(row, "stream_mode")),
         export_format=ExportFormat(rows.text(row, "export_format")),
     )
     return User(

@@ -1,8 +1,9 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, cast
 
-from aiogram.types import TelegramObject
+from aiogram.enums import ChatType
+from aiogram.types import Chat, MessageGenerationStopped, TelegramObject, Update
 
 from destinies.bot.i18n import translator_for
 from destinies.bot.middlewares import ErrorBoundaryMiddleware, UserMiddleware
@@ -53,6 +54,27 @@ async def test_user_middleware_reuses_one_session_per_user(repository: Repositor
     await middleware(handler, message, {})
 
     assert sessions[0] is sessions[1]
+
+
+async def test_user_middleware_attaches_existing_session_to_native_stop() -> None:
+    sessions_registry = SessionRegistry()
+    expected = sessions_registry.get(1)
+    middleware = UserMiddleware(cast("Repository", object()), sessions_registry)
+    update = Update(
+        update_id=3,
+        stopped_message_generation=MessageGenerationStopped(
+            chat=Chat(id=1, type=ChatType.PRIVATE), draft_id=77
+        ),
+    )
+    received: dict[str, Any] = {}
+
+    async def handler(event: TelegramObject, data: dict[str, Any]) -> object:
+        received.update(data)
+        return None
+
+    await middleware(handler, update, {})
+
+    assert received["session"] is expected
 
 
 async def test_error_boundary_logs_and_replies_friendly(

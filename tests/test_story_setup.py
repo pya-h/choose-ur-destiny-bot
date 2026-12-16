@@ -9,6 +9,7 @@ from aiogram.fsm.storage.memory import MemoryStorage
 from destinies.bot.callbacks import encode
 from destinies.bot.i18n import translator_for
 from destinies.bot.routers.story_setup import (
+    RANDOM_PREMISES,
     NewStory,
     _setup_from,  # pyright: ignore[reportPrivateUsage]
     on_back,
@@ -17,9 +18,11 @@ from destinies.bot.routers.story_setup import (
     on_difficulty,
     on_genre,
     on_length,
+    on_new_command,
     on_pov,
     on_premise,
     on_premise_skip,
+    on_random_command,
     on_tone,
     open_new_story,
 )
@@ -104,6 +107,29 @@ async def test_full_flow_collects_choices_into_a_setup(repository: Repository) -
     assert setup.section_length is SectionLength.LONG
     assert setup.language is Language.EN
     assert setup.user_id == 1
+
+
+async def test_new_command_opens_the_setup_flow() -> None:
+    state = _state()
+    message, sent = make_message()
+
+    await on_new_command(message, _user(), TRANSLATOR, state)
+
+    assert await state.get_state() == NewStory.GENRE
+    assert sent[-1]["reply_markup"] is not None
+
+
+async def test_random_command_picks_a_genre_and_premise_before_setup() -> None:
+    state = _state()
+    message, sent = make_message()
+
+    await on_random_command(message, TRANSLATOR, state)
+
+    data = await state.get_data()
+    assert await state.get_state() == NewStory.PREMISE
+    assert data["genre"] in {genre.value for genre in all_genres()}
+    assert data["random_premise"] in RANDOM_PREMISES
+    assert sent[-1]["reply_markup"] is not None
 
 
 async def test_custom_genre_and_premise_are_sanitized(repository: Repository) -> None:

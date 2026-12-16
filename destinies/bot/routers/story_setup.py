@@ -292,12 +292,34 @@ async def on_cancel_command(message: Message, translator: Translator, state: FSM
     await message.answer(translator.t("ns_cancelled"))
 
 
+@router.message(Command("new"))
+async def on_new_command(
+    message: Message, user: User, translator: Translator, state: FSMContext
+) -> None:
+    await open_new_story(message, user, translator, state)
+
+
+@router.message(Command("random"))
+async def on_random_command(message: Message, translator: Translator, state: FSMContext) -> None:
+    await open_random_story(message, translator, state)
+
+
 async def open_new_story(
     message: Message, user: User, translator: Translator, state: FSMContext
 ) -> None:
     await state.clear()
     await state.set_state(NewStory.GENRE)
     await _render_genre(message, translator, user.preferences.language)
+
+
+async def open_random_story(message: Message, translator: Translator, state: FSMContext) -> None:
+    await state.clear()
+    await state.set_state(NewStory.PREMISE)
+    await state.update_data(
+        genre=random_genre().value,
+        random_premise=secrets.choice(RANDOM_PREMISES),
+    )
+    await _render_premise(message, translator)
 
 
 @router.callback_query(F.data.startswith("1.ns_genre."))
@@ -499,7 +521,7 @@ async def on_confirm(
         bot=bot,
         config=play_config,
         preferred=user.preferences.preferred,
-        streaming=user.preferences.streaming,
+        stream_mode=user.preferences.stream_mode,
     )
     if result is not None and result.persisted:
         await notify_story_achievements(target, translator, repository, setup.user_id, result.story)

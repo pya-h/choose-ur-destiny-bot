@@ -87,6 +87,12 @@ class ExportFormat(StrEnum):
     TXT = "txt"
 
 
+class StreamMode(StrEnum):
+    LIVE = "live"
+    EDIT = "edit"
+    OFF = "off"
+
+
 class StoryStatus(StrEnum):
     ACTIVE = "active"
     ENDED = "ended"
@@ -134,7 +140,7 @@ class UserPreferences:
     section_length: SectionLength = SectionLength.SHORT
     preferred_provider: str | None = None
     preferred_model: str | None = None
-    streaming: bool = True
+    stream_mode: StreamMode = StreamMode.LIVE
     export_format: ExportFormat = ExportFormat.PDF
 
     def __post_init__(self) -> None:

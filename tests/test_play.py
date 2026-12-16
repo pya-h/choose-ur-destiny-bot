@@ -7,6 +7,7 @@ from typing import cast
 
 import pytest
 from aiogram import Bot
+from aiogram.fsm.context import FSMContext
 
 from destinies.bot.callbacks import encode
 from destinies.bot.i18n import translator_for
@@ -26,6 +27,7 @@ from destinies.story.models import (
     SectionLength,
     Story,
     StoryStatus,
+    StreamMode,
     Tone,
     User,
     UserPreferences,
@@ -90,16 +92,25 @@ class FakeTransport:
     def __init__(self) -> None:
         self.sent: list[str] = []
         self.edits: list[str] = []
+        self.reply_markups: list[object | None] = []
+        self.drafts: list[tuple[int, str, bool]] = []
         self.typing_count = 0
         self._next_id = 1
 
-    async def send_text(self, chat_id: int, text: str) -> int:
+    async def send_text(self, chat_id: int, text: str, reply_markup: object | None = None) -> int:
         self.sent.append(text)
+        self.reply_markups.append(reply_markup)
         self._next_id += 1
         return self._next_id - 1
 
-    async def edit_text(self, chat_id: int, message_id: int, text: str) -> None:
+    async def edit_text(
+        self, chat_id: int, message_id: int, text: str, reply_markup: object | None = None
+    ) -> None:
         self.edits.append(text)
+        self.reply_markups.append(reply_markup)
+
+    async def send_draft(self, chat_id: int, draft_id: int, text: str, *, can_stop: bool) -> None:
+        self.drafts.append((draft_id, text, can_stop))
 
     async def send_typing(self, chat_id: int) -> None:
         self.typing_count += 1
@@ -133,6 +144,7 @@ async def test_deliver_streams_and_renders_answering_model(monkeypatch: pytest.M
         session=PlaySession(),
         bot=cast("Bot", object()),
         user_id=1,
+        stream_mode=StreamMode.EDIT,
     )
 
     assert result is not None
@@ -140,9 +152,10 @@ async def test_deliver_streams_and_renders_answering_model(monkeypatch: pytest.M
         f"{TR.t('answering_model', model='fake:scripted')}"
         f" {TR.t('fallback_from', model='gemini:x')}"
     )
-    expected = render_chunks(f"Hello world\n\n{footer}", cursor=False)
+    expected = render_chunks(f"Hello world\n\n{footer}")
     assert transport.edits[-1] == expected[-1]
-    assert any("What do you do?" in item["text"] for item in sent)
+    assert transport.reply_markups[-1] is not None
+    assert not any("What do you do?" in item["text"] for item in sent)
 
 
 async def test_deliver_invalid_shows_warning_and_does_not_claim_persisted(
@@ -154,7 +167,10 @@ async def test_deliver_invalid_shows_warning_and_does_not_claim_persisted(
 
     async def run(sink: object) -> TurnResult:
         await sink(TextDelta("That action cannot happen."))  # type: ignore[operator]
-        return _result(status=MetaStatus.INVALID, persisted=False)
+        return replace(
+            _result(status=MetaStatus.INVALID, persisted=False),
+            prose="That action cannot happen.",
+        )
 
     await play._deliver(  # pyright: ignore[reportPrivateUsage]
         message,
@@ -163,11 +179,10 @@ async def test_deliver_invalid_shows_warning_and_does_not_claim_persisted(
         session=PlaySession(),
         bot=cast("Bot", object()),
         user_id=1,
+        stream_mode=StreamMode.EDIT,
     )
 
-    rendered = render_chunks(
-        "That action cannot happen.\n\n" + TR.t("invalid_action"), cursor=False
-    )
+    rendered = render_chunks("That action cannot happen.\n\n" + TR.t("invalid_action"))
     assert transport.edits[-1] == rendered[-1]
     assert not any("Narrated by" in edit for edit in transport.edits)
 
@@ -189,10 +204,103 @@ async def test_deliver_mid_stream_error_still_finalizes(monkeypatch: pytest.Monk
             session=PlaySession(),
             bot=cast("Bot", object()),
             user_id=1,
+            stream_mode=StreamMode.EDIT,
         )
 
-    rendered = render_chunks("Partial\n\n" + TR.t("error_footer"), cursor=False)
+    rendered = render_chunks("Partial\n\n" + TR.t("error_footer"))
     assert transport.edits[-1] == rendered[-1]
+
+
+async def test_native_stop_cancels_live_generation_and_keeps_partial_preview(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from aiogram.enums import ChatType
+    from aiogram.types import Chat, MessageGenerationStopped
+
+    transport = FakeTransport()
+    _patch_transport(monkeypatch, transport)
+    message, _sent = make_message()
+    session = PlaySession()
+    started = asyncio.Event()
+    finish_generation = asyncio.Event()
+    generation_completed = False
+
+    async def run(sink: object) -> TurnResult:
+        nonlocal generation_completed
+        await sink(TextDelta("Partial scene."))  # type: ignore[operator]
+        started.set()
+        await finish_generation.wait()
+        generation_completed = True
+        return _result()
+
+    task = asyncio.create_task(
+        play._deliver(  # pyright: ignore[reportPrivateUsage]
+            message,
+            run,  # type: ignore[arg-type]
+            translator=TR,
+            session=session,
+            bot=cast("Bot", object()),
+            user_id=1,
+        )
+    )
+    await started.wait()
+    draft_id = session.active_draft_id
+    assert draft_id is not None
+
+    await play.on_stopped_message_generation(
+        MessageGenerationStopped(chat=Chat(id=1, type=ChatType.PRIVATE), draft_id=draft_id),
+        session,
+    )
+
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert not generation_completed
+    assert session.active is None
+    assert session.active_draft_id is None
+    assert any(TR.t("stopped_footer") in text for text in transport.sent)
+
+
+async def test_stale_native_stop_does_not_cancel_a_different_draft() -> None:
+    from aiogram.enums import ChatType
+    from aiogram.types import Chat, MessageGenerationStopped
+
+    session = PlaySession()
+    started = asyncio.Event()
+
+    async def active_work() -> object:
+        started.set()
+        await asyncio.Future()
+
+    task = asyncio.create_task(active_work())
+    session.active = task
+    session.active_draft_id = 123
+    await started.wait()
+
+    await play.on_stopped_message_generation(
+        MessageGenerationStopped(chat=Chat(id=1, type=ChatType.PRIVATE), draft_id=456),
+        session,
+    )
+
+    assert not task.cancelled()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+
+async def test_stop_command_cancels_active_generation_without_end_confirmation() -> None:
+    message, sent = make_message("/stop")
+    session = PlaySession()
+
+    async def active_work() -> object:
+        await asyncio.Future()
+
+    task = asyncio.create_task(active_work())
+    session.active = task
+
+    await play.cmd_stop(message, TR, cast(FSMContext, object()), session)
+
+    assert task.cancelled()
+    assert sent == []
 
 
 async def test_deliver_reports_provider_error_without_persistence(
@@ -204,7 +312,7 @@ async def test_deliver_reports_provider_error_without_persistence(
 
     async def run(sink: object) -> TurnResult:
         await sink(TextDelta("Partial"))  # type: ignore[operator]
-        return replace(_result(persisted=False), error="x")
+        return replace(_result(persisted=False), prose="Partial", error="x")
 
     result = await play._deliver(  # pyright: ignore[reportPrivateUsage]
         message,
@@ -213,10 +321,11 @@ async def test_deliver_reports_provider_error_without_persistence(
         session=PlaySession(),
         bot=cast("Bot", object()),
         user_id=1,
+        stream_mode=StreamMode.EDIT,
     )
     assert result is not None
     assert result.error == "x"
-    rendered = render_chunks("Partial\n\n" + TR.t("error_footer"), cursor=False)
+    rendered = render_chunks("Partial\n\n" + TR.t("error_footer"))
     assert transport.edits[-1] == rendered[-1]
 
 
@@ -298,7 +407,9 @@ async def test_deliver_finalize_failure_does_not_mask_or_crash(
     message, _sent = make_message()
 
     class ExplodingTransport(FakeTransport):
-        async def edit_text(self, chat_id: int, message_id: int, text: str) -> None:
+        async def edit_text(
+            self, chat_id: int, message_id: int, text: str, reply_markup: object | None = None
+        ) -> None:
             raise RuntimeError("telegram down")
 
     transport = ExplodingTransport()
@@ -316,6 +427,7 @@ async def test_deliver_finalize_failure_does_not_mask_or_crash(
         session=PlaySession(),
         bot=cast("Bot", object()),
         user_id=1,
+        stream_mode=StreamMode.EDIT,
     )
     assert result is not None
     assert result.persisted is True
@@ -341,16 +453,13 @@ async def test_deliver_local_invalid_reason_is_localized(monkeypatch: pytest.Mon
         session=PlaySession(),
         bot=cast("Bot", object()),
         user_id=1,
+        stream_mode=StreamMode.EDIT,
     )
 
-    rendered = render_chunks(TR.t("invalid_action"), cursor=False)
     assert transport.edits
     last = transport.edits[-1]
     assert "invalid_action" not in last
-    assert rendered[-1].removeprefix("x") or last  # shape check
-    assert (
-        TR.t("invalid_action").split(";")[0].split(",")[0] in last or TR.t("invalid_action") in last
-    )
+    assert TR.t("invalid_action") in last
 
 
 async def test_on_surprise_evaluates_achievements(repository: Repository) -> None:
@@ -456,6 +565,7 @@ async def test_non_text_during_play_asks_for_words(repository: Repository) -> No
 def test_session_registry_is_bounded_and_keeps_busy_sessions() -> None:
     now = [0.0]
     registry = SessionRegistry(max_sessions=2, idle_seconds=100.0, clock=lambda: now[0])
+    assert registry.get(1).preview_pacer is registry.get(2).preview_pacer
     busy = registry.get(1)
     registry.get(2)
     registry.get(3)
@@ -481,7 +591,9 @@ async def test_failed_preview_edits_never_drop_the_section(monkeypatch: pytest.M
     from aiogram.methods import EditMessageText
 
     class GoneMessageTransport(FakeTransport):
-        async def edit_text(self, chat_id: int, message_id: int, text: str) -> None:
+        async def edit_text(
+            self, chat_id: int, message_id: int, text: str, reply_markup: object | None = None
+        ) -> None:
             raise TelegramBadRequest(
                 EditMessageText(text=text), "Bad Request: message to edit not found"
             )
@@ -503,7 +615,12 @@ async def test_failed_preview_edits_never_drop_the_section(monkeypatch: pytest.M
         session=PlaySession(),
         bot=cast("Bot", object()),
         user_id=1,
-        config=PlayConfig(stream_min_chars=1, stream_interval_seconds=0.001),
+        config=PlayConfig(
+            stream_sentences=1,
+            stream_min_interval_seconds=0.001,
+            stream_max_interval_seconds=0.002,
+        ),
+        stream_mode=StreamMode.EDIT,
     )
 
     assert len(fed) == 3

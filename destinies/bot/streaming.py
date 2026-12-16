@@ -1,269 +1,515 @@
-"""One placeholder message, throttled edits, safe splits and finalization."""
+"""Sentence-paced Telegram stream renderers for drafts, edits, and final-only output."""
 
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import logging
+import secrets
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Protocol
 
 from aiogram import Bot
-from aiogram.exceptions import TelegramBadRequest
-from aiogram.types import Message
+from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
+from aiogram.types import InlineKeyboardMarkup
 
 from destinies.bot.flood import with_flood_retry as _retry
+from destinies.bot.session import DraftSupportRegistry, PreviewUpdatePacer
+from destinies.story.models import StreamMode
 
 logger = logging.getLogger(__name__)
 
-MAX_TELEGRAM_CHARS = 4_096
-_CURSOR = "|"
+MAX_TELEGRAM_CHARS: int = 4_096
 _PLACEHOLDER = "…"
 _TYPING_INTERVAL = 4.0
-_SAFE_TAIL = (" ", "\n", ".", "!", "?", "…", ",", ";", ":", "،", "؛", "؟", "-")
+_FLUSH_POLL_INTERVAL = 0.1
+_SENTENCE_ENDS = frozenset(".!?…؟\u06d4")
+_CLOSERS = frozenset("\"'\u201d\u2019\u00bb)]}\uff09\u3011")
+_ABBREVIATIONS = frozenset(
+    {"dr", "e.g", "etc", "i.e", "jr", "mr", "mrs", "ms", "prof", "sr", "st", "vs"}
+)
+
+
+class DraftUnavailableError(Exception):
+    pass
 
 
 class TelegramTransport(Protocol):
-    async def send_text(self, chat_id: int, text: str) -> int: ...
+    async def send_text(
+        self, chat_id: int, text: str, reply_markup: InlineKeyboardMarkup | None = None
+    ) -> int: ...
 
-    async def edit_text(self, chat_id: int, message_id: int, text: str) -> None: ...
+    async def edit_text(
+        self,
+        chat_id: int,
+        message_id: int,
+        text: str,
+        reply_markup: InlineKeyboardMarkup | None = None,
+    ) -> None: ...
+
+    async def send_draft(
+        self, chat_id: int, draft_id: int, text: str, *, can_stop: bool
+    ) -> None: ...
 
     async def send_typing(self, chat_id: int) -> None: ...
 
     async def delete_message(self, chat_id: int, message_id: int) -> None: ...
 
 
-async def _safe_delete(transport: TelegramTransport, chat_id: int, message_id: int) -> None:
-    try:
-        await transport.delete_message(chat_id, message_id)
-    except TelegramBadRequest:
-        return  # already gone or cannot be removed; leave it rather than failing the render
+class StreamRenderer(Protocol):
+    async def start(self) -> None: ...
+
+    async def update(self, text: str) -> None: ...
+
+    async def finalize(self, text: str, reply_markup: InlineKeyboardMarkup | None) -> None: ...
+
+    async def discard(self) -> None: ...
+
+
+@dataclass(frozen=True, slots=True)
+class StreamConfig:
+    mode: StreamMode = StreamMode.LIVE
+    is_private: bool = True
+    sentence_count: int = 2
+    min_interval: float = 1.0
+    max_interval: float = 3.0
+
+    def __post_init__(self) -> None:
+        if self.sentence_count < 1:
+            raise ValueError("stream sentence count must be positive")
+        if self.min_interval <= 0 or self.max_interval < self.min_interval:
+            raise ValueError("stream intervals must be positive and max must be at least min")
+
+
+DEFAULT_STREAM_CONFIG: StreamConfig = StreamConfig()
+
+
+@dataclass(slots=True)
+class StreamRuntime:
+    draft_support: DraftSupportRegistry = field(default_factory=DraftSupportRegistry)
+    preview_pacer: PreviewUpdatePacer = field(default_factory=PreviewUpdatePacer)
+    on_draft_id_change: Callable[[int | None], None] | None = None
+    clock: Callable[[], float] = time.monotonic
+    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
+
+
+@dataclass(slots=True)
+class StreamBuffer:
+    text: str = ""
+    last_update_at: float = 0.0
+    flushed_chars: int = 0
+
+    def append(self, chunk: str) -> None:
+        self.text += chunk
+
+    def ready(
+        self,
+        now: float,
+        *,
+        sentence_count: int,
+        min_interval: float,
+        max_interval: float,
+    ) -> bool:
+        if len(self.text) == self.flushed_chars:
+            return False
+        elapsed = now - self.last_update_at
+        complete = count_complete_sentences(self.text[self.flushed_chars :])
+        return (elapsed >= min_interval and complete >= sentence_count) or elapsed >= max_interval
+
+    def mark_flushed(self, now: float) -> None:
+        self.flushed_chars = len(self.text)
+        self.last_update_at = now
+
+
+def count_complete_sentences(text: str) -> int:
+    count = 0
+    index = 0
+    while index < len(text):
+        if text[index] not in _SENTENCE_ENDS:
+            index += 1
+            continue
+        if text[index] == "." and _is_abbreviation_period(text, index):
+            index += 1
+            continue
+        end = index + 1
+        while end < len(text) and text[end] in _CLOSERS:
+            end += 1
+        if end == len(text) or text[end].isspace():
+            count += 1
+            index = end
+        else:
+            index += 1
+    return count
+
+
+def _is_abbreviation_period(text: str, index: int) -> bool:
+    before = text[index - 1] if index else ""
+    after = text[index + 1] if index + 1 < len(text) else ""
+    if before.isdigit() and after.isdigit():
+        return True
+    start = index
+    while start > 0 and (text[start - 1].isalpha() or text[start - 1] == "."):
+        start -= 1
+    return text[start:index].lower() in _ABBREVIATIONS
 
 
 class AiogramTransport:
     def __init__(self, bot: Bot) -> None:
         self._bot = bot
 
-    async def send_text(self, chat_id: int, text: str) -> int:
-        message = await _retry(lambda: _send(self._bot, chat_id, text))
+    async def send_text(
+        self, chat_id: int, text: str, reply_markup: InlineKeyboardMarkup | None = None
+    ) -> int:
+        message = await _retry(
+            lambda: self._bot.send_message(
+                chat_id=chat_id, text=text, reply_markup=reply_markup, parse_mode=None
+            )
+        )
         return message.message_id
 
-    async def edit_text(self, chat_id: int, message_id: int, text: str) -> None:
-        await _retry(lambda: _edit(self._bot, chat_id, message_id, text))
+    async def edit_text(
+        self,
+        chat_id: int,
+        message_id: int,
+        text: str,
+        reply_markup: InlineKeyboardMarkup | None = None,
+    ) -> None:
+        await _retry(
+            lambda: self._bot.edit_message_text(
+                chat_id=chat_id,
+                message_id=message_id,
+                text=text,
+                reply_markup=reply_markup,
+                parse_mode=None,
+            )
+        )
+
+    async def send_draft(self, chat_id: int, draft_id: int, text: str, *, can_stop: bool) -> None:
+        try:
+            await _retry(
+                lambda: self._bot.send_message_draft(
+                    chat_id=chat_id,
+                    draft_id=draft_id,
+                    text=text,
+                    parse_mode=None,
+                    can_stop=can_stop,
+                )
+            )
+        except TelegramAPIError as error:
+            if _is_draft_unavailable(error):
+                raise DraftUnavailableError from error
+            raise
 
     async def send_typing(self, chat_id: int) -> None:
-        await _send_typing(self._bot, chat_id)
+        await self._bot.send_chat_action(chat_id=chat_id, action="typing")
 
     async def delete_message(self, chat_id: int, message_id: int) -> None:
-        await _retry(lambda: _delete(self._bot, chat_id, message_id))
+        await _retry(lambda: self._bot.delete_message(chat_id=chat_id, message_id=message_id))
 
 
-async def _send(bot: Bot, chat_id: int, text: str) -> Message:
-    return await bot.send_message(chat_id=chat_id, text=text)
+class DraftRenderer:
+    def __init__(self, chat_id: int, transport: TelegramTransport) -> None:
+        self.chat_id = chat_id
+        self.transport = transport
+        self._draft_ids = [_new_draft_id()]
+        self._finalized_parts = 0
 
-
-async def _edit(bot: Bot, chat_id: int, message_id: int, text: str) -> None:
-    await bot.edit_message_text(chat_id=chat_id, message_id=message_id, text=text)
-
-
-async def _send_typing(bot: Bot, chat_id: int) -> None:
-    await bot.send_chat_action(chat_id=chat_id, action="typing")
-
-
-async def _delete(bot: Bot, chat_id: int, message_id: int) -> None:
-    await bot.delete_message(chat_id=chat_id, message_id=message_id)
-
-
-def _is_not_modified(error: TelegramBadRequest) -> bool:
-    return "not modified" in error.message.lower()
-
-
-@dataclass
-class StreamingMessage:
-    chat_id: int
-    transport: TelegramTransport
-    min_chars: int = 48
-    interval: float = 1.2
-    enabled: bool = True
-    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
-    clock: Callable[[], float] = time.monotonic
-
-    _message_ids: list[int] = field(default_factory=list[int])
-    _rendered: list[str] = field(default_factory=list[str])
-    _text: str = ""
-    _dirty: bool = False
-    _last_flush: float = 0.0
-    _last_rendered_len: int = 0
-    _flusher: asyncio.Task[None] | None = None
-    _typing: asyncio.Task[None] | None = None
-    _closed: bool = False
-    _render_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
-
-    async def __aenter__(self) -> StreamingMessage:
-        await self.start()
-        return self
-
-    async def __aexit__(self, *exc_info: object) -> None:
-        await self.finalize()
+    @property
+    def active_draft_id(self) -> int:
+        return self._draft_ids[self._finalized_parts]
 
     async def start(self) -> None:
-        if not self.enabled:
+        await self.transport.send_draft(self.chat_id, self._draft_ids[0], "", can_stop=True)
+
+    async def update(self, text: str) -> None:
+        chunks = render_chunks(text)
+        if not chunks:
+            await self.transport.send_draft(
+                self.chat_id, self._draft_ids[self._finalized_parts], "", can_stop=True
+            )
             return
-        message_id = await _retry(lambda: self.transport.send_text(self.chat_id, _PLACEHOLDER))
+        while self._finalized_parts < len(chunks) - 1:
+            await self.transport.send_text(self.chat_id, chunks[self._finalized_parts])
+            self._finalized_parts += 1
+        while len(self._draft_ids) <= self._finalized_parts:
+            self._draft_ids.append(_new_draft_id())
+        await self.transport.send_draft(
+            self.chat_id,
+            self._draft_ids[self._finalized_parts],
+            chunks[-1],
+            can_stop=True,
+        )
+
+    async def finalize(self, text: str, reply_markup: InlineKeyboardMarkup | None) -> None:
+        chunks = render_chunks(text) or [_PLACEHOLDER]
+        for index in range(self._finalized_parts, len(chunks)):
+            markup = reply_markup if index == len(chunks) - 1 else None
+            await self.transport.send_text(self.chat_id, chunks[index], markup)
+
+    async def discard(self) -> None:
+        return
+
+
+class EditRenderer:
+    def __init__(self, chat_id: int, transport: TelegramTransport) -> None:
+        self.chat_id = chat_id
+        self.transport = transport
+        self._message_ids: list[int] = []
+        self._rendered: list[str] = []
+
+    async def start(self) -> None:
+        message_id = await self.transport.send_text(self.chat_id, _PLACEHOLDER)
         self._message_ids.append(message_id)
         self._rendered.append(_PLACEHOLDER)
-        self._last_flush = self.clock()
+
+    async def update(self, text: str) -> None:
+        await self._render(text, None)
+
+    async def finalize(self, text: str, reply_markup: InlineKeyboardMarkup | None) -> None:
+        await self._render(text or _PLACEHOLDER, reply_markup)
+
+    async def _render(self, text: str, reply_markup: InlineKeyboardMarkup | None) -> None:
+        chunks = render_chunks(text) or [_PLACEHOLDER]
+        for index, chunk in enumerate(chunks):
+            markup = reply_markup if index == len(chunks) - 1 else None
+            if index < len(self._message_ids):
+                if self._rendered[index] == chunk and markup is None:
+                    continue
+                await _retry(
+                    lambda chunk=chunk, index=index, markup=markup: _safe_edit(
+                        self.transport, self.chat_id, self._message_ids[index], chunk, markup
+                    )
+                )
+                self._rendered[index] = chunk
+            else:
+                message_id = await self.transport.send_text(self.chat_id, chunk, markup)
+                self._message_ids.append(message_id)
+                self._rendered.append(chunk)
+        if len(self._message_ids) > len(chunks):
+            extra_ids = self._message_ids[len(chunks) :]
+            del self._message_ids[len(chunks) :]
+            del self._rendered[len(chunks) :]
+            for message_id in extra_ids:
+                await _safe_delete(self.transport, self.chat_id, message_id)
+
+    async def discard(self) -> None:
+        message_ids = tuple(self._message_ids)
+        self._message_ids.clear()
+        self._rendered.clear()
+        for message_id in message_ids:
+            await _safe_delete(self.transport, self.chat_id, message_id)
+
+
+class OffRenderer:
+    def __init__(self, chat_id: int, transport: TelegramTransport) -> None:
+        self.chat_id = chat_id
+        self.transport = transport
+
+    async def start(self) -> None:
+        return
+
+    async def update(self, text: str) -> None:
+        return
+
+    async def finalize(self, text: str, reply_markup: InlineKeyboardMarkup | None) -> None:
+        chunks = render_chunks(text) or [_PLACEHOLDER]
+        for index, chunk in enumerate(chunks):
+            markup = reply_markup if index == len(chunks) - 1 else None
+            await self.transport.send_text(self.chat_id, chunk, markup)
+
+    async def discard(self) -> None:
+        return
+
+
+class StreamingMessage:
+    def __init__(
+        self,
+        *,
+        chat_id: int,
+        transport: TelegramTransport,
+        config: StreamConfig = DEFAULT_STREAM_CONFIG,
+        runtime: StreamRuntime | None = None,
+    ) -> None:
+        runtime = runtime if runtime is not None else StreamRuntime()
+        self.chat_id = chat_id
+        self.transport = transport
+        self.config = config
+        self.runtime = runtime
+        self.buffer = StreamBuffer(last_update_at=runtime.clock())
+        self._renderer = self._make_renderer()
+        self._flusher: asyncio.Task[None] | None = None
+        self._typing: asyncio.Task[None] | None = None
+        self._closed = False
+        self._preview_failed = False
+
+    @property
+    def active_draft_id(self) -> int | None:
+        if isinstance(self._renderer, DraftRenderer):
+            return self._renderer.active_draft_id
+        return None
+
+    async def start(self) -> None:
+        try:
+            await self._renderer.start()
+        except DraftUnavailableError:
+            await self._switch_to_edit()
+        self._notify_draft_id_change(self.active_draft_id)
         self._flusher = asyncio.create_task(self._flush_loop())
         self._typing = asyncio.create_task(self._typing_loop())
 
     async def feed(self, chunk: str) -> None:
-        if not chunk:
-            return
-        if not self.enabled:
-            self._text += chunk
-            return
-        self._text += chunk
-        self._dirty = True
-        if (
-            _at_safe_boundary(self._text)
-            or len(self._text) - self._last_rendered_len >= self.min_chars
-        ) and self.clock() - self._last_flush >= self.interval:
-            await self.flush(with_cursor=True)
+        self.buffer.append(chunk)
 
-    async def flush(self, *, with_cursor: bool = True) -> None:
-        if not self.enabled:
+    async def flush(self) -> None:
+        if self._closed or len(self.buffer.text) == self.buffer.flushed_chars:
             return
-        if not self._message_ids:
-            await self.start()
-        if not self._dirty and self._rendered:
-            return
-        await self._render(with_cursor=with_cursor)
-        self._dirty = False
-        self._last_flush = self.clock()
-        self._last_rendered_len = len(self._text)
+        try:
+            await self.runtime.preview_pacer.wait(self.chat_id)
+            await self._renderer.update(self.buffer.text)
+        except DraftUnavailableError:
+            await self._switch_to_edit()
+        except TelegramAPIError:
+            await self._disable_preview()
+        self._notify_draft_id_change(self.active_draft_id)
+        self.buffer.mark_flushed(self.runtime.clock())
 
-    async def finalize(self, footer: str | None = None) -> None:
+    async def finalize(
+        self,
+        *,
+        final_text: str | None = None,
+        footer: str | None = None,
+        reply_markup: InlineKeyboardMarkup | None = None,
+    ) -> None:
         if self._closed:
             return
         self._closed = True
-        for task in (self._flusher, self._typing):
-            if task is not None:
-                task.cancel()
-        if self._flusher is not None:
-            with contextlib.suppress(asyncio.CancelledError):
-                await self._flusher
-        if self._typing is not None:
-            with contextlib.suppress(asyncio.CancelledError):
-                await self._typing
-
-        body = self._text
+        self._notify_draft_id_change(None)
+        await self._cancel_background_tasks()
+        body = self.buffer.text if final_text is None else final_text
         if footer:
             body = f"{body}\n\n{footer}" if body else footer
+        try:
+            await self._renderer.finalize(body, reply_markup)
+        except TelegramAPIError:
+            if not isinstance(self._renderer, EditRenderer):
+                raise
+            await self._disable_preview()
+            await self._renderer.finalize(body, reply_markup)
 
-        if not self.enabled:
-            if body:
-                for chunk in render_chunks(body, cursor=False):
-                    await _retry(lambda chunk=chunk: self.transport.send_text(self.chat_id, chunk))
-            return
-        if not self._message_ids:
-            await self.start()
-            # start() sends a placeholder; still render final below
-        if not body:
-            body = _PLACEHOLDER
-        await self._render(with_cursor=False, body=body)
-
-    async def _render(self, *, with_cursor: bool, body: str | None = None) -> None:
-        async with self._render_lock:
-            rendered = [
-                chunk
-                for chunk in render_chunks(
-                    body if body is not None else self._text, cursor=with_cursor
-                )
-                if chunk
-            ]
-            if not rendered:
-                # remove any previously rendered content
-                extra_ids = list(self._message_ids)
-                self._message_ids.clear()
-                self._rendered.clear()
-                for message_id in extra_ids[1:] if extra_ids else []:
-                    await _safe_delete(self.transport, self.chat_id, message_id)
-                if extra_ids:
-                    await _safe_edit(self.transport, self.chat_id, extra_ids[0], _PLACEHOLDER)
-                return
-            for index, chunk in enumerate(rendered):
-                if index < len(self._message_ids):
-                    if self._rendered[index] == chunk:
-                        continue
-                    await _retry(
-                        lambda chunk=chunk, index=index: _safe_edit(
-                            self.transport, self.chat_id, self._message_ids[index], chunk
-                        )
-                    )
-                    self._rendered[index] = chunk
-                else:
-                    message_id_result = await _retry(
-                        lambda chunk=chunk: self.transport.send_text(self.chat_id, chunk)
-                    )
-                    self._message_ids.append(message_id_result)
-                    self._rendered.append(chunk)
-            if len(self._message_ids) > len(rendered):
-                extra_ids = self._message_ids[len(rendered) :]
-                del self._message_ids[len(rendered) :]
-                del self._rendered[len(rendered) :]
-                for message_id in extra_ids:
-                    await _safe_delete(self.transport, self.chat_id, message_id)
+    async def _cancel_background_tasks(self) -> None:
+        tasks = [task for task in (self._flusher, self._typing) if task is not None]
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
 
     async def _flush_loop(self) -> None:
         try:
-            while True:
-                await asyncio.sleep(self.interval / 2)
-                if self._closed:
-                    return
-                if not self._dirty:
-                    continue
-                ready_chars = len(self._text) - self._last_rendered_len >= self.min_chars
-                ready_time = self.clock() - self._last_flush >= self.interval
-                if (
-                    ((ready_chars or ready_time) and _at_safe_boundary(self._text))
-                    or ready_chars
-                    or ready_time
+            while not self._closed:
+                await self.runtime.sleep(_FLUSH_POLL_INTERVAL)
+                if self.buffer.ready(
+                    self.runtime.clock(),
+                    sentence_count=self.config.sentence_count,
+                    min_interval=self.config.min_interval,
+                    max_interval=self.config.max_interval,
                 ):
-                    await self.flush(with_cursor=True)
+                    await self.flush()
         except asyncio.CancelledError:
             return
 
     async def _typing_loop(self) -> None:
         try:
-            while True:
-                await asyncio.sleep(_TYPING_INTERVAL)
+            while not self._closed:
+                await self.runtime.sleep(_TYPING_INTERVAL)
                 if self._closed:
                     return
                 try:
                     await self.transport.send_typing(self.chat_id)
-                except Exception:
+                except TelegramAPIError:
                     logger.warning("typing heartbeat failed", extra={"event": "typing_failed"})
         except asyncio.CancelledError:
             return
 
+    def _make_renderer(self) -> StreamRenderer:
+        if self.config.mode is StreamMode.OFF:
+            return OffRenderer(self.chat_id, self.transport)
+        if (
+            self.config.mode is StreamMode.LIVE
+            and self.config.is_private
+            and not self.runtime.draft_support.is_unsupported(self.chat_id)
+        ):
+            return DraftRenderer(self.chat_id, self.transport)
+        return EditRenderer(self.chat_id, self.transport)
 
-def render_chunks(
-    body: str, *, cursor: bool = False, max_len: int = MAX_TELEGRAM_CHARS
-) -> list[str]:
+    async def _switch_to_edit(self) -> None:
+        if not isinstance(self._renderer, DraftRenderer):
+            return
+        first_fallback = self.runtime.draft_support.mark_unsupported(self.chat_id)
+        if first_fallback:
+            logger.warning(
+                "live drafts unavailable; using message edits",
+                extra={"event": "draft_fallback", "chat_id": self.chat_id},
+            )
+        self._renderer = EditRenderer(self.chat_id, self.transport)
+        try:
+            await self._renderer.start()
+            if self.buffer.text:
+                await self._renderer.update(self.buffer.text)
+                self.buffer.mark_flushed(self.runtime.clock())
+        except TelegramAPIError:
+            await self._disable_preview()
+
+    async def _disable_preview(self) -> None:
+        if self._preview_failed:
+            return
+        self._preview_failed = True
+        logger.warning(
+            "stream preview failed; final message will be sent once",
+            extra={"event": "stream_preview_failed", "chat_id": self.chat_id},
+        )
+        renderer = self._renderer
+        self._renderer = OffRenderer(self.chat_id, self.transport)
+        self._notify_draft_id_change(None)
+        try:
+            await renderer.discard()
+        except TelegramAPIError:
+            logger.warning(
+                "stream preview could not be removed",
+                extra={"event": "stream_preview_cleanup_failed", "chat_id": self.chat_id},
+            )
+
+    def _notify_draft_id_change(self, draft_id: int | None) -> None:
+        if self.runtime.on_draft_id_change is not None:
+            self.runtime.on_draft_id_change(draft_id)
+
+
+def _new_draft_id() -> int:
+    return secrets.randbelow(2_147_483_646) + 1
+
+
+def _is_draft_unavailable(error: TelegramAPIError) -> bool:
+    message = error.message.lower()
+    return any(
+        marker in message
+        for marker in (
+            "method not found",
+            "method is not available",
+            "not available for this chat",
+            "chat is not private",
+            "only private chats",
+            "not supported",
+        )
+    )
+
+
+def render_chunks(body: str, *, max_len: int = MAX_TELEGRAM_CHARS) -> list[str]:
     if not body.strip():
         return []
-    rendered_len = max_len - (len(_CURSOR) if cursor else 0)
-    chunks = _split(body, rendered_len if body else max_len)
-    chunks = [chunk for chunk in chunks if chunk.strip()]
-    if cursor and chunks:
-        chunks[-1] = chunks[-1] + _CURSOR
-    return chunks
+    return [chunk for chunk in _split(body, max_len) if chunk.strip()]
 
 
 def _telegram_length(text: str) -> int:
-    """Telegram counts UTF-16 code units, so astral characters (emoji) cost two."""
     return len(text.encode("utf-16-le")) // 2
 
 
@@ -300,15 +546,21 @@ def _split(text: str, max_len: int) -> list[str]:
 
 
 async def _safe_edit(
-    transport: TelegramTransport, chat_id: int, message_id: int, text: str
+    transport: TelegramTransport,
+    chat_id: int,
+    message_id: int,
+    text: str,
+    reply_markup: InlineKeyboardMarkup | None,
 ) -> None:
     try:
-        await transport.edit_text(chat_id, message_id, text)
+        await transport.edit_text(chat_id, message_id, text, reply_markup)
     except TelegramBadRequest as error:
-        if _is_not_modified(error):
-            return
-        raise
+        if "not modified" not in error.message.lower():
+            raise
 
 
-def _at_safe_boundary(text: str) -> bool:
-    return bool(text) and text[-1] in _SAFE_TAIL
+async def _safe_delete(transport: TelegramTransport, chat_id: int, message_id: int) -> None:
+    try:
+        await transport.delete_message(chat_id, message_id)
+    except TelegramBadRequest:
+        return

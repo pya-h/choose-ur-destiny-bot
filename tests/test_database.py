@@ -15,6 +15,7 @@ from destinies.story.models import (
     Story,
     StoryCursor,
     StoryStatus,
+    StreamMode,
     Tone,
     TurnKind,
     UserPreferences,
@@ -83,6 +84,37 @@ async def test_migrations_apply_twice(database: Database) -> None:
     assert int(version["user_version"]) == MIGRATIONS[-1].version
 
 
+async def test_v5_streaming_values_migrate_to_typed_modes(database: Database) -> None:
+    await database.execute(
+        "CREATE TABLE migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)"
+    )
+    for migration in MIGRATIONS[:5]:
+        for statement in migration.statements:
+            await database.execute(statement)
+        await database.execute(
+            "INSERT INTO migrations (version, applied_at) VALUES (?, ?)",
+            (migration.version, NOW.isoformat()),
+        )
+    await database.execute(
+        "INSERT INTO users (user_id, created_at, last_seen_at, streaming) VALUES (?, ?, ?, ?)",
+        (1, NOW.isoformat(), NOW.isoformat(), 1),
+    )
+    await database.execute(
+        "INSERT INTO users (user_id, created_at, last_seen_at, streaming) VALUES (?, ?, ?, ?)",
+        (2, NOW.isoformat(), NOW.isoformat(), 0),
+    )
+
+    await apply_migrations(database, now=NOW)
+    repository = Repository(database)
+    live = await repository.get_user(1)
+    off = await repository.get_user(2)
+
+    assert live is not None
+    assert live.preferences.stream_mode is StreamMode.LIVE
+    assert off is not None
+    assert off.preferences.stream_mode is StreamMode.OFF
+
+
 async def test_migrations_refuse_newer_schema(database: Database) -> None:
     await database.execute("PRAGMA user_version = 99")
 
@@ -105,7 +137,7 @@ async def test_user_round_trip_and_preferences(repository: Repository) -> None:
         section_length=SectionLength.LONG,
         preferred_provider="gemini",
         preferred_model="flash",
-        streaming=False,
+        stream_mode=StreamMode.OFF,
     )
     assert await repository.save_preferences(10, preferences) is True
 

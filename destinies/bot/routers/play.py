@@ -9,16 +9,23 @@ import time
 from collections.abc import Awaitable, Callable
 
 from aiogram import Bot, F, Router
+from aiogram.enums import ChatType
 from aiogram.exceptions import TelegramAPIError
 from aiogram.filters import Command, StateFilter
 from aiogram.fsm.context import FSMContext
-from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
+from aiogram.types import (
+    CallbackQuery,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    Message,
+    MessageGenerationStopped,
+)
 
 from destinies.bot.callbacks import decode, encode
 from destinies.bot.i18n import Translator
 from destinies.bot.routers.endings import ending_keyboard, render_ending
 from destinies.bot.session import DEFAULT_PLAY_CONFIG, PlayConfig, PlaySession
-from destinies.bot.streaming import AiogramTransport, StreamingMessage
+from destinies.bot.streaming import AiogramTransport, StreamConfig, StreamingMessage, StreamRuntime
 from destinies.db.repository import Repository
 from destinies.llm.errors import DAILY_BUDGET_EXCEEDED_MESSAGE, REFUSAL_MESSAGE, LlmError
 from destinies.llm.parser import MetaStatus
@@ -32,7 +39,7 @@ from destinies.story.engine import (
     TurnResult,
     UndoUnavailableError,
 )
-from destinies.story.models import ProviderModel, Story, StorySetup, User
+from destinies.story.models import ProviderModel, Story, StorySetup, StreamMode, User
 from destinies.story.text import MAX_ACTION_LENGTH, has_control_characters
 
 logger = logging.getLogger(__name__)
@@ -103,7 +110,7 @@ async def run_opening(
     bot: Bot,
     config: PlayConfig = DEFAULT_PLAY_CONFIG,
     preferred: ProviderModel | None = None,
-    streaming: bool = True,
+    stream_mode: StreamMode = StreamMode.LIVE,
 ) -> TurnResult | None:
     async def run(sink: EventSink) -> TurnResult:
         return await engine.start_story(setup, on_event=sink, preferred=preferred)
@@ -116,7 +123,8 @@ async def run_opening(
         bot=bot,
         user_id=setup.user_id,
         config=config,
-        streaming_enabled=streaming,
+        stream_mode=stream_mode,
+        is_private=message.chat.type == ChatType.PRIVATE,
     )
 
 
@@ -132,7 +140,7 @@ async def run_action(
     story_repository: Repository,
     config: PlayConfig = DEFAULT_PLAY_CONFIG,
     preferred: ProviderModel | None = None,
-    streaming: bool = True,
+    stream_mode: StreamMode = StreamMode.LIVE,
 ) -> TurnResult | None:
     story = await story_repository.get_active_story(user_id)
     if story is None:
@@ -153,7 +161,8 @@ async def run_action(
         bot=bot,
         user_id=user_id,
         config=config,
-        streaming_enabled=streaming,
+        stream_mode=stream_mode,
+        is_private=message.chat.type == ChatType.PRIVATE,
     )
 
 
@@ -166,19 +175,33 @@ async def _deliver(
     bot: Bot,
     user_id: int,
     config: PlayConfig = DEFAULT_PLAY_CONFIG,
-    streaming_enabled: bool = True,
+    stream_mode: StreamMode = StreamMode.LIVE,
+    is_private: bool = True,
 ) -> TurnResult | None:
     if session.lock.locked():
         await message.answer(translator.t("still_writing"))
         return None
 
     async with session.lock:
+
+        def update_active_draft_id(draft_id: int | None) -> None:
+            session.active_draft_id = draft_id
+
         streaming = StreamingMessage(
             chat_id=message.chat.id,
             transport=AiogramTransport(bot),
-            min_chars=config.stream_min_chars,
-            interval=config.stream_interval_seconds,
-            enabled=streaming_enabled,
+            config=StreamConfig(
+                mode=stream_mode,
+                is_private=is_private,
+                sentence_count=config.stream_sentences,
+                min_interval=config.stream_min_interval_seconds,
+                max_interval=config.stream_max_interval_seconds,
+            ),
+            runtime=StreamRuntime(
+                draft_support=session.draft_support,
+                preview_pacer=session.preview_pacer,
+                on_draft_id_change=update_active_draft_id,
+            ),
         )
 
         async def sink(event: StreamEvent) -> None:
@@ -196,10 +219,14 @@ async def _deliver(
 
         result: TurnResult | None = None
         footer: str | None = None
+        reply_markup: InlineKeyboardMarkup | None = None
         session.active = asyncio.current_task()
+        session.active_draft_id = None
         try:
             await streaming.start()
             result = await run(sink)
+            if not result.finished:
+                reply_markup = turn_keyboard(translator)
             if result.error is not None:
                 if result.error == DAILY_BUDGET_EXCEEDED_MESSAGE:
                     footer = translator.t("daily_budget_exhausted")
@@ -233,36 +260,38 @@ async def _deliver(
             raise
         finally:
             session.active = None
-            await _finalize_quiet(streaming, footer)
-
-        if result.error is not None:
-            await message.answer(
-                translator.t("what_do_you_do"), reply_markup=turn_keyboard(translator)
+            session.active_draft_id = None
+            await _finalize_quiet(
+                streaming,
+                final_text=result.prose if result is not None else None,
+                footer=footer,
+                reply_markup=reply_markup,
             )
-            return result
 
-        if result.meta.status is MetaStatus.INVALID:
-            await message.answer(
-                translator.t("what_do_you_do"), reply_markup=turn_keyboard(translator)
-            )
-            return result
-
-        if result.finished:
+        if result is not None and result.finished:
             await message.answer(
                 render_ending(translator, result.story, result.meta.reason),
                 reply_markup=ending_keyboard(translator, result.story.id),
             )
-        else:
-            await message.answer(
-                translator.t("what_do_you_do"), reply_markup=turn_keyboard(translator)
-            )
         return result
 
 
-async def _finalize_quiet(streaming: StreamingMessage, footer: str | None) -> None:
+async def _finalize_quiet(
+    streaming: StreamingMessage,
+    *,
+    final_text: str | None,
+    footer: str | None,
+    reply_markup: InlineKeyboardMarkup | None,
+) -> None:
     """Finalize in `finally`; never let a rendering error mask the original outcome."""
     try:
-        await asyncio.shield(streaming.finalize(footer=footer))
+        await asyncio.shield(
+            streaming.finalize(
+                final_text=final_text,
+                footer=footer,
+                reply_markup=reply_markup,
+            )
+        )
     except asyncio.CancelledError:
         return  # shield keeps the inner render running; re-raise original cancellation
     except Exception:
@@ -312,7 +341,7 @@ async def on_action(
         story_repository=repository,
         config=play_config,
         preferred=user.preferences.preferred,
-        streaming=user.preferences.streaming,
+        stream_mode=user.preferences.stream_mode,
     )
     if result is not None and result.persisted:
         await notify_story_achievements(message, translator, repository, user_id, result.story)
@@ -460,7 +489,7 @@ async def on_suggest_pick(
         story_repository=repository,
         config=play_config,
         preferred=user.preferences.preferred,
-        streaming=user.preferences.streaming,
+        stream_mode=user.preferences.stream_mode,
     )
     if result is not None and result.persisted:
         await notify_story_achievements(target, translator, repository, user.user_id, result.story)
@@ -502,16 +531,43 @@ async def on_surprise(
         story_repository=repository,
         config=play_config,
         preferred=user.preferences.preferred,
-        streaming=user.preferences.streaming,
+        stream_mode=user.preferences.stream_mode,
     )
     if result is not None and result.persisted:
         await notify_story_achievements(target, translator, repository, user.user_id, result.story)
 
 
 @router.message(Command("stop"))
-async def cmd_stop(message: Message, translator: Translator, state: FSMContext) -> None:
+async def cmd_stop(
+    message: Message,
+    translator: Translator,
+    state: FSMContext,
+    session: PlaySession,
+) -> None:
+    if await _cancel_generation(session):
+        return
     await state.clear()
     await message.answer(translator.t("end_confirm"), reply_markup=end_confirm_keyboard(translator))
+
+
+@router.stopped_message_generation()
+async def on_stopped_message_generation(
+    event: MessageGenerationStopped, session: PlaySession | None = None
+) -> None:
+    if session is not None and event.chat.type == ChatType.PRIVATE:
+        await _cancel_generation(session, draft_id=event.draft_id)
+
+
+async def _cancel_generation(session: PlaySession, *, draft_id: int | None = None) -> bool:
+    task = session.active
+    if task is None or task.done():
+        return False
+    if draft_id is not None and session.active_draft_id != draft_id:
+        return False
+    task.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await task
+    return True
 
 
 @router.callback_query(F.data == encode("turn", "end"))
@@ -535,11 +591,7 @@ async def on_end_confirm(
     await callback.answer()
     target = _message_of(callback)
 
-    task = session.active
-    if task is not None and not task.done():
-        task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await task
+    await _cancel_generation(session)
     story = await repository.get_active_story(user.user_id)
     if story is None:
         if target is not None:
@@ -600,7 +652,27 @@ async def on_codex(
     if story is None:
         await target.answer(translator.t("no_active_story"))
         return
-    labels = {
+    await target.answer(render_codex(_codex_labels(translator), story))
+
+
+@router.message(Command("codex"))
+async def cmd_codex(
+    message: Message,
+    translator: Translator,
+    user: User,
+    repository: Repository,
+    state: FSMContext,
+) -> None:
+    await state.clear()
+    story = await repository.get_active_story(user.user_id)
+    if story is None:
+        await message.answer(translator.t("no_active_story"))
+        return
+    await message.answer(render_codex(_codex_labels(translator), story))
+
+
+def _codex_labels(translator: Translator) -> dict[str, str]:
+    return {
         "title": translator.t("codex_title"),
         "protagonist": translator.t("codex_protagonist"),
         "characters": translator.t("codex_characters"),
@@ -610,7 +682,6 @@ async def on_codex(
         "facts": translator.t("codex_facts"),
         "empty": translator.t("codex_empty"),
     }
-    await target.answer(render_codex(labels, story))
 
 
 async def notify_story_achievements(

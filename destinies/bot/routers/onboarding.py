@@ -1,13 +1,23 @@
-"""Onboarding: /start, language picker, per-language command descriptions."""
+"""Onboarding, language selection, and startup command registration."""
 
 from __future__ import annotations
 
+import logging
+
 from aiogram import Bot, F, Router
-from aiogram.exceptions import TelegramBadRequest
+from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
 from aiogram.filters import Command, CommandStart
 from aiogram.filters.command import CommandObject
 from aiogram.fsm.context import FSMContext
-from aiogram.types import BotCommand, CallbackQuery, Message
+from aiogram.types import (
+    BotCommand,
+    BotCommandScopeAllPrivateChats,
+    BotCommandScopeDefault,
+    BotCommandScopeUnion,
+    CallbackQuery,
+    MenuButtonCommands,
+    Message,
+)
 
 from destinies.bot.callbacks import decode
 from destinies.bot.i18n import Translator, translator_for
@@ -17,24 +27,30 @@ from destinies.db.repository import Repository
 from destinies.story.models import Language, User
 
 router = Router(name="onboarding")
+logger = logging.getLogger(__name__)
 
 LANG_CALLBACKS = F.data.startswith("1.lang.")
 
 _COMMAND_KEYS = (
     ("start", "cmd_start"),
+    ("new", "cmd_new"),
+    ("random", "cmd_random"),
     ("menu", "cmd_menu"),
     ("continue", "cmd_continue"),
+    ("stories", "cmd_stories"),
+    ("settings", "cmd_settings"),
+    ("language", "cmd_language"),
     ("help", "cmd_help"),
     ("about", "cmd_about"),
-    ("language", "cmd_language"),
-    ("stats", "cmd_stats"),
-    ("settings", "cmd_settings"),
     ("stop", "cmd_stop"),
+    ("cancel", "cmd_cancel"),
     ("export", "cmd_export"),
     ("cover", "cmd_cover"),
+    ("quote", "cmd_quote"),
+    ("codex", "cmd_codex"),
     ("achievements", "cmd_achievements"),
     ("daily", "cmd_daily"),
-    ("quote", "cmd_quote"),
+    ("stats", "cmd_stats"),
     ("search", "cmd_search"),
 )
 
@@ -77,7 +93,6 @@ async def on_language(
     callback: CallbackQuery,
     user: User,
     repository: Repository,
-    bot: Bot,
     state: FSMContext,
 ) -> None:
     parsed = decode(callback.data or "")
@@ -94,7 +109,6 @@ async def on_language(
     await repository.set_language(user.user_id, language)
     tr = translator_for(language)
     await callback.answer(tr.t("language_set", language=language.native_name))
-    await register_commands(bot, language)
 
     if isinstance(callback.message, Message):
         name = user.first_name or user.username or "friend"
@@ -105,21 +119,87 @@ async def on_language(
             await callback.message.answer(rendered, reply_markup=main_menu(tr))
 
 
-async def register_commands(bot: Bot, language: Language) -> None:
-    tr = translator_for(language)
-    commands = [BotCommand(command=name, description=tr.t(key)) for name, key in _COMMAND_KEYS]
-    await bot.set_my_commands(commands, language_code=language.value)
-
-
 async def register_all_commands(bot: Bot) -> None:
-    await bot.set_my_commands(
-        [
-            BotCommand(command=name, description=translator_for(Language.EN).t(key))
-            for name, key in _COMMAND_KEYS
-        ]
+    scopes: tuple[tuple[str, BotCommandScopeUnion], ...] = (
+        ("default", BotCommandScopeDefault()),
+        ("all_private_chats", BotCommandScopeAllPrivateChats()),
     )
-    for language in Language:
-        await register_commands(bot, language)
+    # None is the list telegram shows to every client language we do not translate
+    language_codes: tuple[str | None, ...] = (None, *(language.value for language in Language))
+    for scope_name, scope in scopes:
+        for language_code in language_codes:
+            commands = _commands_for(Language(language_code or Language.EN.value))
+            try:
+                await bot.set_my_commands(commands, scope=scope, language_code=language_code)
+            except TelegramAPIError as exc:
+                logger.warning(
+                    "command registration failed",
+                    extra={
+                        "event": "command_registration_failed",
+                        "scope": scope_name,
+                        "language": language_code or "default",
+                        "error_type": type(exc).__name__,
+                    },
+                )
+
+            try:
+                registered = await bot.get_my_commands(scope=scope, language_code=language_code)
+            except TelegramAPIError as exc:
+                logger.warning(
+                    "command verification failed",
+                    extra={
+                        "event": "command_verification_failed",
+                        "scope": scope_name,
+                        "language": language_code or "default",
+                        "error_type": type(exc).__name__,
+                    },
+                )
+                continue
+
+            expected = [(item.command, item.description) for item in commands]
+            actual = [(item.command, item.description) for item in registered]
+            logger.info(
+                "commands registered",
+                extra={
+                    "event": "commands_registered",
+                    "scope": scope_name,
+                    "language": language_code or "default",
+                    "expected_count": len(expected),
+                    "registered_count": len(actual),
+                },
+            )
+            if actual != expected:
+                logger.warning(
+                    "registered commands do not match",
+                    extra={
+                        "event": "commands_registration_mismatch",
+                        "scope": scope_name,
+                        "language": language_code or "default",
+                        "expected_count": len(expected),
+                        "registered_count": len(actual),
+                    },
+                )
+
+
+def _commands_for(language: Language) -> list[BotCommand]:
+    translator = translator_for(language)
+    return [BotCommand(command=name, description=translator.t(key)) for name, key in _COMMAND_KEYS]
+
+
+async def set_command_menu_button(bot: Bot) -> None:
+    try:
+        configured = await bot.set_chat_menu_button(menu_button=MenuButtonCommands())
+    except TelegramAPIError as exc:
+        logger.warning(
+            "command menu button setup failed",
+            extra={"event": "command_menu_button_failed", "error_type": type(exc).__name__},
+        )
+        return
+    if not configured:
+        logger.warning(
+            "command menu button setup returned false",
+            extra={"event": "command_menu_button_failed"},
+        )
 
 
 def _display_name(message: Message, user: User) -> str:

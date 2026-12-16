@@ -1,17 +1,25 @@
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime
 from typing import cast
 
+import pytest
 from aiogram import Bot
 from aiogram.filters.command import CommandObject
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.storage.base import StorageKey
 from aiogram.fsm.storage.memory import MemoryStorage
+from aiogram.types import BotCommandScopeAllPrivateChats, BotCommandScopeDefault, MenuButtonCommands
 
 from destinies.bot.callbacks import encode
 from destinies.bot.i18n import translator_for
-from destinies.bot.routers.onboarding import on_language, start
+from destinies.bot.routers.onboarding import (
+    on_language,
+    register_all_commands,
+    set_command_menu_button,
+    start,
+)
 from destinies.bot.routers.story_setup import NewStory
 from destinies.db.repository import Repository
 from destinies.story.models import Language, User, UserPreferences
@@ -74,9 +82,8 @@ async def test_picking_persian_persists_and_rerenders_welcome_in_persian(
     user = _user(onboarded=True)
     message, sent = make_message()
     callback, _answered = make_callback(encode("lang", "fa"), message=message)
-    bot = FakeBot()
 
-    await on_language(callback, user, repository, cast("Bot", bot), _state())
+    await on_language(callback, user, repository, _state())
 
     updated = await repository.get_user(1)
     assert updated is not None
@@ -89,11 +96,69 @@ async def test_picking_persian_persists_and_rerenders_welcome_in_persian(
     buttons = [button for row in markup.inline_keyboard for button in row]
     assert any(button.text == translator_for(Language.FA).t("btn_new_story") for button in buttons)
 
-    languages = [language_code for language_code, _commands in bot.command_sets if language_code]
-    assert "fa" in languages
-    for _language_code, commands in bot.command_sets:
-        for command in commands:
-            assert command.description
+
+async def test_registers_commands_for_both_scopes_and_all_languages() -> None:
+    bot = FakeBot()
+
+    await register_all_commands(cast("Bot", bot))
+    await set_command_menu_button(cast("Bot", bot))
+
+    expected_names = [
+        "start",
+        "new",
+        "random",
+        "menu",
+        "continue",
+        "stories",
+        "settings",
+        "language",
+        "help",
+        "about",
+        "stop",
+        "cancel",
+        "export",
+        "cover",
+        "quote",
+        "codex",
+        "achievements",
+        "daily",
+        "stats",
+        "search",
+    ]
+    expected_scopes = {BotCommandScopeDefault, BotCommandScopeAllPrivateChats}
+    codes = (None, *(language.value for language in Language))
+    expected_pairs = {(scope, code) for scope in expected_scopes for code in codes}
+    assert len(bot.command_sets) == 14
+    assert len(bot.command_reads) == 14
+    assert {(type(scope), language) for scope, language, _commands in bot.command_sets} == (
+        expected_pairs
+    )
+    assert {(type(scope), language) for scope, language in bot.command_reads} == expected_pairs
+    for _scope, _language, commands in bot.command_sets:
+        assert [command.command for command in commands] == expected_names
+        assert all(command.description for command in commands)
+    fallback = bot.commands_by_scope[("BotCommandScopeDefault", None)]
+    english = bot.commands_by_scope[("BotCommandScopeDefault", "en")]
+    # clients in untranslated languages get the english list, not an empty menu
+    assert [item.description for item in fallback] == [item.description for item in english]
+    assert len(bot.menu_button_sets) == 1
+    assert isinstance(bot.menu_button_sets[0], MenuButtonCommands)
+
+
+async def test_command_registration_mismatch_is_logged_without_raising(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    bot = FakeBot()
+    bot.omit_last_registered_command = True
+
+    with caplog.at_level(logging.WARNING, logger="destinies.bot.routers.onboarding"):
+        await register_all_commands(cast("Bot", bot))
+
+    assert len(bot.command_sets) == 14
+    assert any(
+        getattr(record, "event", None) == "commands_registration_mismatch"
+        for record in caplog.records
+    )
 
 
 async def test_deep_link_new_opens_the_new_story_flow(repository: Repository) -> None:
@@ -111,11 +176,10 @@ async def test_stale_language_callback_is_answered_safely(repository: Repository
     user = _user()
     callback, _answered = make_callback(encode("lang", "xx"), message=message)
 
-    await on_language(callback, user, repository, cast("Bot", FakeBot()), _state())
+    await on_language(callback, user, repository, _state())
     await on_language(
         make_callback("garbage", message=message)[0],
         user,
         repository,
-        cast("Bot", FakeBot()),
         _state(),
     )

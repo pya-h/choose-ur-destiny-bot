@@ -21,6 +21,7 @@ from destinies.story.models import (
     Language,
     SectionLength,
     StoryStatus,
+    StreamMode,
     Tone,
     User,
     UserPreferences,
@@ -56,7 +57,7 @@ async def test_settings_persistence_for_every_field(repository: Repository) -> N
         section_length=SectionLength.LONG,
         preferred_provider="gemini",
         preferred_model="x",
-        streaming=False,
+        stream_mode=StreamMode.OFF,
         export_format=ExportFormat.EPUB,
     )
     await repository.save_preferences(1, prefs)
@@ -98,16 +99,18 @@ async def test_settings_callbacks_persist(repository: Repository) -> None:
     assert prefs.export_format == "txt"
 
 
-async def test_streaming_toggle(repository: Repository) -> None:
+async def test_stream_mode_picker_persists(repository: Repository) -> None:
     await repository.upsert_user(1, "p", "P", NOW)
-    user = _user(preferences=UserPreferences(streaming=True))
-    callback, _ = make_callback(encode("set", "streaming"))
+    user = _user(preferences=UserPreferences(stream_mode=StreamMode.LIVE))
+    picker, _ = make_callback(encode("set", "streaming"))
 
-    await settings_router.on_streaming(callback, TR, user, repository)
+    await settings_router.on_streaming(picker, TR, user)
+    callback, _ = make_callback(encode("set", "streaming", StreamMode.OFF.value))
+    await settings_router.on_stream_mode_set(callback, TR, user, repository)
 
     reloaded = await repository.get_user(1)
     assert reloaded is not None
-    assert reloaded.preferences.streaming is False
+    assert reloaded.preferences.stream_mode is StreamMode.OFF
 
 
 async def test_per_story_choices_do_not_mutate_saved_defaults(repository: Repository) -> None:
@@ -333,9 +336,10 @@ async def test_streaming_off_sends_final_only(monkeypatch: pytest.MonkeyPatch) -
         session=PlaySession(),
         bot=cast("Bot", object()),
         user_id=1,
-        streaming_enabled=False,
+        stream_mode=StreamMode.OFF,
     )
 
     assert transport.edits == []  # nothing streamed
     assert transport.sent, "final message sent at the end"
-    assert any("Hello world." in item for item in transport.sent)
+    # the final message carries the parsed prose, not the raw streamed buffer
+    assert any(_result().prose in item for item in transport.sent)

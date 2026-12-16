@@ -230,7 +230,7 @@ async def _read_full(
     if len(messages) > _READ_MAX_MESSAGES:
         document = BufferedInputFile(
             render_txt(story, list(turns)).encode("utf-8"),
-            filename=sanitized_filename(story.title, "txt"),
+            filename=sanitized_filename(story.title, "txt", story.id),
         )
         await target.answer_document(document, caption=translator.t("read_sent_as_file"))
         return

@@ -110,7 +110,10 @@ def test_html_rtl_persian_and_chapter_splitting() -> None:
     assert "scene-break" in rendered
     # front + back matter
     assert 'class="cover"' in rendered
-    assert 'class="toc' in rendered
+    assert 'class="title-page"' in rendered
+    assert 'class="contents"' in rendered
+    # one numbering only: the chapter label, never an extra list number
+    assert "chapter-number" not in rendered
     assert 'class="back-matter"' in rendered
 
 
@@ -158,7 +161,16 @@ async def test_pdf_page_count_positive_when_available() -> None:
     from pypdf import PdfReader
 
     reader = PdfReader(io.BytesIO(pdf_bytes))
-    assert len(reader.pages) > 0
+    # cover, title, contents, two chapters, back matter
+    assert len(reader.pages) == 6
+    fonts: set[str] = set()
+    for page in reader.pages:
+        resources = page.get("/Resources")
+        font_dict = resources.get("/Font") if resources else None
+        for reference in font_dict.values() if font_dict else ():
+            fonts.add(str(reference.get_object().get("/BaseFont")))
+    assert any("Vazirmatn" in font for font in fonts)
+    assert not any("Literata" in font for font in fonts)
 
 
 async def test_epub_spine_and_metadata() -> None:
@@ -186,10 +198,16 @@ async def test_epub_spine_and_metadata() -> None:
 def test_sanitized_filename() -> None:
     from destinies.bot.routers.export import sanitized_filename
 
-    assert sanitized_filename("The Harbour Key!", "pdf") == "the-harbour-key.pdf"
-    assert sanitized_filename("کلید بندر", "txt") == "story.txt"
-    assert sanitized_filename("", "md") == "story.md"
-    assert sanitized_filename("a/b\\c:d*e", "epub") == "a-b-c-d-e.epub"
+    story_id = "abcd1234ffff"
+    assert sanitized_filename("The Harbour Key!", "pdf", story_id) == "the-harbour-key-abcd1234.pdf"
+    assert sanitized_filename("کلید بندر", "txt", story_id) == "کلید-بندر-abcd1234.txt"
+    assert (
+        sanitized_filename("ساحل فانوس\u200cها", "pdf", story_id)
+        == "ساحل-فانوس\u200cها-abcd1234.pdf"
+    )
+    assert sanitized_filename("", "md", story_id) == "story-abcd1234.md"
+    assert sanitized_filename("a/b\\c:d*e", "epub", story_id) == "a-b-c-d-e-abcd1234.epub"
+    assert sanitized_filename("../../etc/passwd", "txt", story_id) == "etc-passwd-abcd1234.txt"
 
 
 async def test_export_delivery_sends_document_with_size(repository: object) -> None:
@@ -231,7 +249,7 @@ async def test_export_delivery_sends_document_with_size(repository: object) -> N
     document = bot.documents[0]
     filename = getattr(document, "filename", "")
     assert filename.endswith(".txt")
-    assert filename == "my-harbour-story.txt"
+    assert filename == f"my-harbour-story-{story.id[:8]}.txt"
     answer_texts = [item["text"] for item in sent if "Sent" in item["text"]]
     assert answer_texts, "size message sent"
 
@@ -320,3 +338,58 @@ def test_format_size() -> None:
     assert _format_size(512) == "512 B"
     assert _format_size(2048) == "2.0 KB"
     assert _format_size(2 * 1024 * 1024) == "2.0 MB"
+
+
+def test_untitled_chapters_get_localized_labels_and_digits() -> None:
+    from destinies.export.html import chapter_titles, localize_digits, split_chapters
+
+    turns = _turns(chapter_split=False)
+    persian = chapter_titles(split_chapters(turns), Language.FA)
+    english = chapter_titles(split_chapters(turns), Language.EN)
+
+    assert localize_digits("2026", Language.FA) != "2026"
+    assert localize_digits("2026", Language.EN) == "2026"
+    # the first chapter has no model title, so it gets the localized "Chapter 1" label
+    assert persian[0] == translator_for(Language.FA).t(
+        "chapter_label", number=localize_digits("1", Language.FA)
+    )
+    assert english[0] == "Chapter 1"
+    assert persian[1:] == english[1:]
+
+
+def test_text_exports_use_the_story_language() -> None:
+    story = _story(language=Language.DE, title="Der Schlüssel")
+    txt = render_txt(story, _turns(chapter_split=False), display_name="Mara")
+    markdown = render_markdown(story, _turns(chapter_split=False), display_name="Mara")
+
+    german = translator_for(Language.DE)
+    assert txt.rstrip().endswith(german.t("the_end"))
+    assert f"{german.t('export_by')} Mara" in txt
+    assert german.t("chapter_label", number=1) in markdown
+
+
+@pytest.mark.parametrize(
+    ("language", "font", "other_font"),
+    [(Language.EN, "Literata", "Vazirmatn"), (Language.FA, "Vazirmatn", "Literata")],
+)
+def test_epub_embeds_the_story_language_font_and_front_and_back_matter(
+    language: Language, font: str, other_font: str
+) -> None:
+    import io
+    import zipfile
+
+    from destinies.export.epub import render_epub
+
+    archive = zipfile.ZipFile(io.BytesIO(render_epub(_story(language=language), _turns())))
+    names = archive.namelist()
+
+    assert any(name.endswith(f"{font}-Regular.ttf") for name in names)
+    assert not any(other_font in name for name in names)
+    assert any(name.endswith("title.xhtml") for name in names)
+    assert any(name.endswith("back.xhtml") for name in names)
+    opf = archive.read(next(name for name in names if name.endswith(".opf"))).decode("utf-8")
+    spine = opf[opf.index("<spine") :]
+    assert spine.index('idref="cover"') < spine.index("title") < spine.index("back")
+    back = archive.read(next(name for name in names if name.endswith("back.xhtml"))).decode()
+    assert translator_for(language).t("the_end") in back
+    assert f'dir="{"rtl" if language.is_rtl else "ltr"}"' in back

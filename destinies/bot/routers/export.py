@@ -48,9 +48,15 @@ _EXTENSIONS: Mapping[ExportFormat, str] = {
 }
 
 
-def sanitized_filename(story_title: str, extension: str) -> str:
-    base = re.sub(r"[^A-Za-z0-9._-]+", "-", story_title.strip()).strip("-._").lower()[:60]
-    return f"{base or 'story'}.{extension}"
+# letters and digits of any script survive; zwnj keeps persian compound words whole
+_FILENAME_UNSAFE = re.compile(r"[^\w\u200c]+")
+_MAX_SLUG_LENGTH = 60
+
+
+def sanitized_filename(story_title: str, extension: str, story_id: str) -> str:
+    slug = _FILENAME_UNSAFE.sub("-", story_title.strip()).lower()[:_MAX_SLUG_LENGTH]
+    base = slug.strip("-_\u200c") or "story"
+    return f"{base}-{story_id[:8]}.{extension}"
 
 
 def export_keyboard(
@@ -119,7 +125,7 @@ async def _send_export(
         )
         return
     document = BufferedInputFile(
-        payload, filename=sanitized_filename(story.title, _EXTENSIONS[export_format])
+        payload, filename=sanitized_filename(story.title, _EXTENSIONS[export_format], story.id)
     )
     await bot.send_document(chat_id=target.chat.id, document=document)
     await target.answer(translator.t("export_sent_size", size=_format_size(len(payload))))
@@ -189,7 +195,7 @@ async def cmd_cover(
     png = await asyncio.to_thread(
         render_cover_png, story, display_name=user.username or user.first_name
     )
-    document = BufferedInputFile(png, filename=sanitized_filename(story.title, "png"))
+    document = BufferedInputFile(png, filename=sanitized_filename(story.title, "png", story.id))
     await message.answer_document(
         document, caption=translator.t("export_sent_size", size=_format_size(len(png)))
     )
@@ -286,7 +292,7 @@ async def _send_quote_card(
         seed=story.cover_seed,
     )
     payload = await asyncio.to_thread(render_quote_card, passage, style=style)
-    document = BufferedInputFile(payload, filename=sanitized_filename(story.title, "png"))
+    document = BufferedInputFile(payload, filename=sanitized_filename(story.title, "png", story.id))
     await target.answer_document(
         document, caption=translator.t("export_sent_size", size=_format_size(len(payload)))
     )

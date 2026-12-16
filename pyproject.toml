@@ -33,6 +33,8 @@ src = ["destinies", "tests"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "N", "UP", "B", "SIM", "ASYNC", "RUF", "PT", "T20"]
+# persian strings are real content here, not homoglyph tricks
+allowed-confusables = ["ه", "ا"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["destinies", "tests"]

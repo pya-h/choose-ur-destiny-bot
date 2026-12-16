@@ -225,5 +225,6 @@
   "kb_menu": "Menü",
   "kb_mode_menu": "Die wichtigsten Abkürzungen findest du auf der Tastatur unten.",
   "kb_mode_playing": "Schreib, was du als Nächstes tust, oder nutze die Tastatur unten.",
-  "kb_mode_finished": "Exportiere diese Geschichte oder starte über die Tastatur unten eine neue."
+  "kb_mode_finished": "Exportiere diese Geschichte oder starte über die Tastatur unten eine neue.",
+  "export_colophon": "Erstellt mit Destinies · {date}"
 }

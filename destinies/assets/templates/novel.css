@@ -1,4 +1,22 @@
 @font-face {
+  font-family: "Literata";
+  src: url("Literata-Regular.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+}
+@font-face {
+  font-family: "Literata";
+  src: url("Literata-Bold.ttf") format("truetype");
+  font-weight: 700;
+  font-style: normal;
+}
+@font-face {
+  font-family: "Literata";
+  src: url("Literata-Italic.ttf") format("truetype");
+  font-weight: 400;
+  font-style: italic;
+}
+@font-face {
   font-family: "Vazirmatn";
   src: url("Vazirmatn-Regular.ttf") format("truetype");
   font-weight: 400;
@@ -10,67 +28,106 @@
   font-weight: 700;
   font-style: normal;
 }
-@font-face {
-  font-family: "Literata";
-  src: local("Literata"), local("FreeSerif"), local("Georgia");
-}
 
 @page {
   size: 6in 9in;
-  margin: 0.75in 0.65in 0.75in 0.65in;
-  @top-center { content: string(chapter-title); font-size: 9pt; color: #555; }
+  margin: 0.8in 0.65in;
   @bottom-center { content: counter(page); font-size: 9pt; color: #555; }
 }
+/* mirrored margins: the wider one is always on the binding side */
+@page :left {
+  margin-left: 0.6in;
+  margin-right: 0.8in;
+  @top-left { content: string(book-title); font-size: 8.5pt; color: #666; }
+}
+@page :right {
+  margin-left: 0.8in;
+  margin-right: 0.6in;
+  @top-right { content: string(chapter-title); font-size: 8.5pt; color: #666; }
+}
+@page cover {
+  margin: 0;
+  @bottom-center { content: none; }
+  @top-left { content: none; }
+  @top-right { content: none; }
+}
+@page front {
+  @bottom-center { content: none; }
+  @top-left { content: none; }
+  @top-right { content: none; }
+}
+@page back {
+  @top-left { content: none; }
+  @top-right { content: none; }
+}
 
-html { font-family: "Literata", Georgia, "FreeSerif", serif; font-size: 11pt; line-height: 1.45; color: #111; }
-html.rtl, html.rtl body { direction: rtl; text-align: right; }
-html.rtl { font-family: "Vazirmatn", "FreeSerif", sans-serif; }
-
+html {
+  font-family: "Literata", "Vazirmatn", "DejaVu Serif", serif;
+  font-size: 11pt;
+  line-height: 1.45;
+  color: #111;
+}
+html.rtl {
+  font-family: "Vazirmatn", "Literata", "DejaVu Sans", sans-serif;
+  font-size: 10.5pt;
+  line-height: 1.75;
+}
 body { margin: 0; }
 
-.cover { page: cover; text-align: center; margin-top: 0.4in; break-after: page; }
-.cover h1 { font-size: 28pt; margin-bottom: 0.4em; }
-.cover-image { display: block; margin: 0 auto 0.5in; width: 3.6in; height: auto; page: cover; }
-.cover .genre { font-size: 13pt; color: #444; letter-spacing: 0.04em; }
-.cover .author { margin-top: 1.5em; font-size: 12pt; color: #333; }
-@page cover { @top-center { content: none; } @bottom-center { content: none; } }
-
-.title-page { break-after: page; }
-.toc { break-after: page; }
-.toc h1 { font-size: 18pt; margin-bottom: 0.6em; }
-.toc ol { padding-inline-start: 1.4em; }
-.toc li { margin: 0.25em 0; }
-.toc a { color: #111; text-decoration: none; }
-.toc .chapter-number { color: #555; margin-inline-end: 0.4em; }
-
-.chapter { break-before: page; }
-.chapter h1 { font-size: 17pt; margin: 0 0 1.2em; string-set: chapter-title content(); }
-.chapter.first { break-before: page; }
-
-p { margin: 0 0 0.75em; text-indent: 0; }
-p + p { text-indent: 1.2em; margin-top: 0; }
-
-/* drop cap on the first paragraph of each chapter */
-.chapter > p:first-of-type::first-letter {
-  font-size: 3.2em;
-  float: inline-start;
-  line-height: 0.85;
-  margin-inline-end: 0.06em;
-  padding-top: 0.05em;
-}
-html.rtl .chapter > p:first-of-type::first-letter { float: right; }
+p { margin: 0; text-align: justify; hyphens: auto; }
+p + p { text-indent: 1.2em; }
 
 .scene-break {
+  margin: 0.9em 0;
   text-align: center;
-  margin: 1em 0;
-  letter-spacing: 0.3em;
-  color: #555;
-  break-before: avoid;
-  break-after: avoid;
+  text-indent: 0;
+  letter-spacing: 0.4em;
+  color: #666;
 }
+.scene-break + p { text-indent: 0; }
 
-.back-matter { break-before: page; }
-.back-matter h1 { font-size: 17pt; }
-.stats { margin-top: 1.5em; }
-.stats dt { font-weight: 700; margin-top: 0.4em; }
-.stats dd { margin: 0; }
+.cover { page: cover; break-after: page; }
+.cover img { display: block; width: 6in; height: 9in; }
+
+.title-page { page: front; break-after: page; padding-top: 2.4in; text-align: center; }
+.title-page h1 {
+  margin: 0 0 0.5em;
+  font-size: 26pt;
+  line-height: 1.2;
+  string-set: book-title content();
+}
+.title-page p { text-align: center; text-indent: 0; }
+.title-page .genre { letter-spacing: 0.08em; color: #444; }
+.title-page .author { margin-top: 2.2em; font-size: 12pt; }
+.title-page .date { margin-top: 0.4em; font-size: 9.5pt; color: #666; }
+
+.contents { page: front; break-after: page; }
+.contents h1 { margin: 0 0 1em; font-size: 16pt; }
+.contents ol { margin: 0; padding: 0; list-style: none; }
+.contents li { margin: 0.35em 0; }
+.contents a { color: inherit; text-decoration: none; }
+.contents a::after { content: leader(". ") target-counter(attr(href), page); }
+
+.chapter { break-before: page; }
+.chapter h1 {
+  margin: 0.6in 0 1.2em;
+  font-size: 16pt;
+  font-weight: 700;
+  string-set: chapter-title content();
+}
+html.ltr .chapter > p:first-of-type::first-letter {
+  float: left;
+  margin: 0.04em 0.06em 0 0;
+  font-size: 3.1em;
+  line-height: 0.9;
+}
+/* a floated first letter would cut arabic-script joining, so persian opens in bold instead */
+html.rtl .chapter > p:first-of-type::first-line { font-weight: 700; }
+
+.back-matter { page: back; break-before: page; padding-top: 1.6in; text-align: center; }
+.back-matter h1 { margin: 0 0 1.2em; font-size: 18pt; }
+.back-matter p { text-align: center; text-indent: 0; }
+.back-matter .synopsis { margin: 0 0 1.8em; font-style: italic; }
+html.rtl .back-matter .synopsis { font-style: normal; }
+.back-matter .stats { margin: 0.25em 0; font-size: 10pt; }
+.back-matter .colophon { margin-top: 3em; font-size: 9pt; color: #666; }

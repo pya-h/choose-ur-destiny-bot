@@ -225,5 +225,6 @@
   "kb_menu": "Menu",
   "kb_mode_menu": "Les raccourcis principaux sont sur le clavier ci-dessous.",
   "kb_mode_playing": "Écrivez ce que vous faites ensuite, ou utilisez le clavier ci-dessous.",
-  "kb_mode_finished": "Exportez cette histoire ou commencez-en une nouvelle depuis le clavier ci-dessous."
+  "kb_mode_finished": "Exportez cette histoire ou commencez-en une nouvelle depuis le clavier ci-dessous.",
+  "export_colophon": "Créé avec Destinies · {date}"
 }

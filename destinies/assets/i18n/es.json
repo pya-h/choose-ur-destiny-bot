@@ -225,5 +225,6 @@
   "kb_menu": "Menú",
   "kb_mode_menu": "Los atajos principales están en el teclado de abajo.",
   "kb_mode_playing": "Escribe lo que haces a continuación o usa el teclado de abajo.",
-  "kb_mode_finished": "Exporta esta historia o empieza una nueva desde el teclado de abajo."
+  "kb_mode_finished": "Exporta esta historia o empieza una nueva desde el teclado de abajo.",
+  "export_colophon": "Creado con Destinies · {date}"
 }

@@ -1,4 +1,4 @@
-"""Story -> novel HTML; everything user-provided is escaped."""
+"""Story -> novel HTML for WeasyPrint; everything user-provided is escaped."""
 
 from __future__ import annotations
 
@@ -8,17 +8,24 @@ import logging
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from destinies.bot.i18n import translator_for
+from destinies.bot.i18n import Translator, translator_for
 from destinies.export.cover import render_cover_png
 from destinies.story.context import meta_from_json
 from destinies.story.genres import genre_label
-from destinies.story.models import Story, Turn, TurnKind
+from destinies.story.models import Language, Story, Turn, TurnKind
 
 logger = logging.getLogger(__name__)
 
 _NARRATOR_KINDS = {TurnKind.NARRATOR, TurnKind.OPENING}
 _ASSETS_DIR = Path(__file__).resolve().parents[1] / "assets"
 _CSS_PATH = _ASSETS_DIR / "templates" / "novel.css"
+_PERSIAN_DIGITS = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
+_SCENE_BREAK = '<p class="scene-break" aria-hidden="true">* * *</p>'
+# page numbers in persian books use persian digits; the css counter style does that natively
+_PERSIAN_PAGE_NUMBERS = """
+@page { @bottom-center { content: counter(page, persian); } }
+.contents a::after { content: leader(". ") target-counter(attr(href), page, persian); }
+"""
 
 
 @dataclass(slots=True)
@@ -44,79 +51,113 @@ def split_chapters(turns: list[Turn]) -> list[Chapter]:
     return [chapter for chapter in chapters if chapter.sections]
 
 
-def _paragraphs(text: str) -> str:
-    blocks = [block.strip() for block in text.split("\n\n") if block.strip()]
-    if not blocks:
-        blocks = [text.strip()] if text.strip() else []
-    return "\n".join(f"<p>{_inline(block)}</p>" for block in blocks if block)
+def localize_digits(text: str, language: Language) -> str:
+    return text.translate(_PERSIAN_DIGITS) if language is Language.FA else text
 
 
-def _inline(text: str) -> str:
-    return html.escape(text.replace("\n", " "))
+def chapter_titles(chapters: list[Chapter], language: Language) -> list[str]:
+    translator = translator_for(language)
+    return [
+        chapter.title or translator.t("chapter_label", number=localize_digits(str(index), language))
+        for index, chapter in enumerate(chapters, start=1)
+    ]
 
 
 def render_html(story: Story, turns: list[Turn], *, display_name: str | None = None) -> str:
     translator = translator_for(story.language)
-    rtl = story.language.is_rtl
-    direction = "rtl" if rtl else "ltr"
+    direction = "rtl" if story.language.is_rtl else "ltr"
     chapters = split_chapters(turns)
+    titles = chapter_titles(chapters, story.language)
     narrator = narrator_rows(turns)
-    word_count = sum(len(turn.text.split()) for turn in narrator)
-    title = html.escape(story.title)
-    genre = html.escape(genre_label(story.genre, story.language))
-    author = html.escape(display_name or translator.t("app_name"))
-    synopsis = html.escape(story.synopsis)
-    css = _CSS_PATH.read_text(encoding="utf-8") if _CSS_PATH.exists() else ""
-
-    cover_image_html = _cover_image(story, display_name)
-
-    chapter_titles = [
-        chapter.title or translator.t("chapter_label", number=index)
-        for index, chapter in enumerate(chapters, start=1)
-    ]
-    toc_entries = "\n".join(
-        f'<li><a href="#ch{index}"><span class="chapter-number">{index}.</span>'
-        f"{html.escape(title_text)}</a></li>"
-        for index, title_text in enumerate(chapter_titles, start=1)
+    words = sum(len(turn.text.split()) for turn in narrator)
+    css = _CSS_PATH.read_text(encoding="utf-8")
+    if story.language is Language.FA:
+        css += _PERSIAN_PAGE_NUMBERS
+    body = "\n".join(
+        (
+            _cover(story, display_name),
+            render_title_page(story, translator, display_name),
+            _contents(titles, translator),
+            *(
+                render_chapter(index, chapter, titles[index - 1])
+                for index, chapter in enumerate(chapters, start=1)
+            ),
+            render_back_matter(story, translator, sections=len(narrator), words=words),
+        )
     )
-    chapter_blocks = "\n".join(
-        render_chapter(index, chapter, chapter_titles[index - 1])
-        for index, chapter in enumerate(chapters, start=1)
-    )
-
     return f"""<!DOCTYPE html>
 <html lang="{story.language.value}" dir="{direction}" class="{direction}">
 <head>
 <meta charset="utf-8">
-<title>{title}</title>
+<title>{html.escape(story.title)}</title>
 <style>
 {css}
 </style>
 </head>
 <body>
-<section class="cover">
-  {cover_image_html}
-  <h1>{title}</h1>
-  <p class="genre">{genre}</p>
-  <p class="author">{html.escape(translator.t("export_by"))} {author}</p>
-</section>
-<section class="toc title-page">
-  <h1>{html.escape(translator.t("contents"))}</h1>
-  <ol>{toc_entries}</ol>
-</section>
-{chapter_blocks}
-<section class="back-matter">
-  <h1>{html.escape(translator.t("the_end"))}</h1>
-  {f"<p>{synopsis}</p>" if synopsis else ""}
-  <p class="stats">{html.escape(translator.t("story_turns", turns=len(narrator)))}</p>
-  <p class="stats">{html.escape(translator.t("story_words", words=word_count))}</p>
-</section>
+{body}
 </body>
 </html>
 """
 
 
-def _cover_image(story: Story, display_name: str | None) -> str:
+def render_title_page(story: Story, translator: Translator, display_name: str | None) -> str:
+    author = display_name or translator.t("app_name")
+    created = localize_digits(story.created_at.date().isoformat(), story.language)
+    return (
+        '<section class="title-page">\n'
+        f"<h1>{html.escape(story.title)}</h1>\n"
+        f'<p class="genre">{html.escape(genre_label(story.genre, story.language))}</p>\n'
+        f'<p class="author">{html.escape(translator.t("export_by"))} {html.escape(author)}</p>\n'
+        f'<p class="date">{html.escape(created)}</p>\n'
+        "</section>"
+    )
+
+
+def render_chapter(index: int, chapter: Chapter, title: str) -> str:
+    inner = f"\n{_SCENE_BREAK}\n".join(_paragraphs(section) for section in chapter.sections)
+    return (
+        f'<section class="chapter" id="ch{index}">\n'
+        f"<h1>{html.escape(title)}</h1>\n{inner}\n</section>"
+    )
+
+
+def render_back_matter(story: Story, translator: Translator, *, sections: int, words: int) -> str:
+    language = story.language
+    created = localize_digits(story.created_at.date().isoformat(), language)
+    updated = localize_digits(story.updated_at.date().isoformat(), language)
+    lines = (
+        translator.t("story_genre", genre=genre_label(story.genre, language)),
+        translator.t("story_turns", turns=localize_digits(str(sections), language)),
+        translator.t("story_words", words=localize_digits(str(words), language)),
+        translator.t("story_dates", created=created, updated=updated),
+    )
+    synopsis = f'<p class="synopsis">{html.escape(story.synopsis)}</p>\n' if story.synopsis else ""
+    stats = "\n".join(f'<p class="stats">{html.escape(line)}</p>' for line in lines)
+    colophon = html.escape(translator.t("export_colophon", date=updated))
+    return (
+        '<section class="back-matter">\n'
+        f"<h1>{html.escape(translator.t('the_end'))}</h1>\n"
+        f"{synopsis}{stats}\n"
+        f'<p class="colophon">{colophon}</p>\n'
+        "</section>"
+    )
+
+
+def _contents(titles: list[str], translator: Translator) -> str:
+    items = "\n".join(
+        f'<li><a href="#ch{index}">{html.escape(title)}</a></li>'
+        for index, title in enumerate(titles, start=1)
+    )
+    return (
+        '<nav class="contents">\n'
+        f"<h1>{html.escape(translator.t('contents'))}</h1>\n"
+        f"<ol>\n{items}\n</ol>\n"
+        "</nav>"
+    )
+
+
+def _cover(story: Story, display_name: str | None) -> str:
     try:
         png = render_cover_png(story, display_name=display_name)
     except (OSError, ValueError):
@@ -128,15 +169,9 @@ def _cover_image(story: Story, display_name: str | None) -> str:
         )
         return ""
     encoded = base64.b64encode(png).decode("ascii")
-    return f'<img class="cover-image" src="data:image/png;base64,{encoded}" alt="">'
+    return f'<section class="cover"><img src="data:image/png;base64,{encoded}" alt=""></section>'
 
 
-def render_chapter(index: int, chapter: Chapter, title: str) -> str:
-    heading = html.escape(title)
-    inner = '\n<hr class="scene-break">\n'.join(
-        _paragraphs(section) for section in chapter.sections
-    )
-    return (
-        f'<section class="chapter{" first" if index == 1 else ""}" id="ch{index}">\n'
-        f"<h1>{heading}</h1>\n{inner}\n</section>"
-    )
+def _paragraphs(text: str) -> str:
+    blocks = [block.strip() for block in text.split("\n\n") if block.strip()]
+    return "\n".join(f"<p>{html.escape(block.replace(chr(10), ' '))}</p>" for block in blocks)

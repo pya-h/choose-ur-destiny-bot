@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from pathlib import Path
 
 from PIL import ImageDraw, ImageFont
 
 FONTS_DIR = Path(__file__).resolve().parents[1] / "assets" / "fonts"
+_ARABIC_SCRIPT = re.compile(r"[\u0600-\u06ff\u0750-\u077f\u08a0-\u08ff\ufb50-\ufdff\ufe70-\ufeff]")
 
 RGB = tuple[int, int, int]
 
@@ -23,10 +25,21 @@ PALETTES: tuple[tuple[RGB, RGB], ...] = (
 )
 
 
-def card_font(size: int) -> ImageFont.FreeTypeFont:
-    regular = FONTS_DIR / "Vazirmatn-Regular.ttf"
+def is_arabic_script(text: str) -> bool:
+    return _ARABIC_SCRIPT.search(text) is not None
+
+
+def text_direction(text: str) -> str:
+    """Direction for one line of card text; a latin title in a persian story stays ltr."""
+    return "rtl" if is_arabic_script(text) else "ltr"
+
+
+def card_font(size: int, text: str = "", *, bold: bool = False) -> ImageFont.FreeTypeFont:
+    """Vazirmatn for arabic-script text, Literata for everything else."""
+    family = "Vazirmatn" if is_arabic_script(text) else "Literata"
+    face = FONTS_DIR / f"{family}-{'Bold' if bold else 'Regular'}.ttf"
     try:
-        return ImageFont.truetype(str(regular), size)
+        return ImageFont.truetype(str(face), size)
     except OSError:
         return ImageFont.load_default(size)  # type: ignore[return-value]  # fallback face
 

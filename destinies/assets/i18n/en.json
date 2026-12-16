@@ -225,5 +225,6 @@
   "kb_menu": "Menu",
   "kb_mode_menu": "The main shortcuts are on the keyboard below.",
   "kb_mode_playing": "Type what you do next, or use the keyboard below.",
-  "kb_mode_finished": "Export this story or start a new one from the keyboard below."
+  "kb_mode_finished": "Export this story or start a new one from the keyboard below.",
+  "export_colophon": "Created with Destinies · {date}"
 }

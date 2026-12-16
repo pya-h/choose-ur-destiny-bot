@@ -225,5 +225,6 @@
   "kb_menu": "Menu",
   "kb_mode_menu": "De belangrijkste snelkoppelingen staan op het toetsenbord hieronder.",
   "kb_mode_playing": "Typ wat je hierna doet, of gebruik het toetsenbord hieronder.",
-  "kb_mode_finished": "Exporteer dit verhaal of begin een nieuw via het toetsenbord hieronder."
+  "kb_mode_finished": "Exporteer dit verhaal of begin een nieuw via het toetsenbord hieronder.",
+  "export_colophon": "Gemaakt met Destinies · {date}"
 }

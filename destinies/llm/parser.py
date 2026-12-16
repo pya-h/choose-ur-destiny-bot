@@ -20,6 +20,7 @@ _MAX_FACT_LENGTH = 200
 _MAX_SYNOPSIS_LENGTH = 2_000
 _MAX_REASON_LENGTH = 500
 _MAX_CHAPTER_LENGTH = 120
+_MAX_TITLE_LENGTH = 80
 _TRAILING_COMMA = re.compile(r",(\s*[}\]])")
 
 
@@ -35,6 +36,7 @@ class DestinyMeta(BaseModel):
     synopsis: str = ""
     facts: list[str] = Field(default_factory=list)
     chapter: str | None = None
+    title: str | None = None
     reason: str | None = None
 
     @field_validator("facts")
@@ -52,6 +54,11 @@ class DestinyMeta(BaseModel):
     @classmethod
     def _cap_chapter(cls, value: str | None) -> str | None:
         return None if value is None or not value.strip() else value[:_MAX_CHAPTER_LENGTH]
+
+    @field_validator("title")
+    @classmethod
+    def _cap_title(cls, value: str | None) -> str | None:
+        return None if value is None or not value.strip() else value[:_MAX_TITLE_LENGTH]
 
     @field_validator("reason")
     @classmethod

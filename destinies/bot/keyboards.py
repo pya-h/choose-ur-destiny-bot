@@ -10,6 +10,7 @@ from destinies.story.models import Language
 
 _MENU_ROWS = (
     ("btn_new_story", "menu.new"),
+    ("kb_random", "menu.random"),
     ("btn_continue", "menu.continue"),
     ("btn_my_stories", "menu.stories"),
     ("btn_settings", "menu.settings"),

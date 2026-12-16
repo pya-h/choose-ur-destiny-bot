@@ -80,6 +80,7 @@ async def cmd_daily(
         config=play_config,
         preferred=user.preferences.preferred,
         stream_mode=user.preferences.stream_mode,
+        keep_setup_title=True,
     )
     if result is not None and result.persisted:
         recorded = await repository.record_daily_attempt(

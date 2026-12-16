@@ -71,6 +71,13 @@ def test_opening_messages_quote_the_users_data() -> None:
     assert "Write the opening section" in opening[1].content
 
 
+def test_meta_contract_requests_a_title_in_the_opening() -> None:
+    system = build_opening_messages(STORY)[0].content
+
+    assert '"title":null' in system
+    assert "invent a short story title" in system
+
+
 def test_turn_messages_include_bible_history_and_the_new_action() -> None:
     turns = (
         _turn(1, TurnKind.OPENING, "The rain would not stop."),

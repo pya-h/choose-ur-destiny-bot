@@ -33,6 +33,7 @@ from destinies.story.context import (
     meta_from_json,
     narrator_texts,
 )
+from destinies.story.genres import genre_label
 from destinies.story.models import (
     MAX_CODEX_FACTS,
     ProviderModel,
@@ -44,6 +45,7 @@ from destinies.story.models import (
 )
 from destinies.story.text import (
     MAX_ACTION_LENGTH,
+    MAX_TITLE_LENGTH,
     clean_user_text,
     is_action_allowed,
 )
@@ -122,6 +124,7 @@ class StoryEngine:
         *,
         on_event: EventSink = _ignore_event,
         preferred: ProviderModel | None = None,
+        keep_setup_title: bool = False,
     ) -> TurnResult:
         story = self._new_story(setup)
         request = self._planner(story).opening(story)
@@ -138,8 +141,17 @@ class StoryEngine:
 
         meta = generation.section.meta
         effective_synopsis = meta.synopsis
+        meta_title = clean_user_text(meta.title, MAX_TITLE_LENGTH) if meta.title else ""
+        if keep_setup_title and story.title:
+            title = story.title
+        elif meta_title:
+            title = meta_title
+        else:
+            day = story.created_at.date().isoformat()
+            title = f"{genre_label(story.genre, story.language)} · {day}"
         state = replace(
             story,
+            title=title,
             synopsis=effective_synopsis,
             codex_json=codex_with_facts(meta.facts),
             turn_count=1,
@@ -326,7 +338,7 @@ class StoryEngine:
         return Story(
             id=self._new_id(),
             user_id=setup.user_id,
-            title=clean_user_text(setup.title, 120) or "Untitled",
+            title=clean_user_text(setup.title, MAX_TITLE_LENGTH),
             genre=setup.genre,
             seed=clean_user_text(setup.seed, 600) or None,
             protagonist=clean_user_text(setup.protagonist, 80) or None,

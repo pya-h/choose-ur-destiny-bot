@@ -12,7 +12,7 @@ from destinies.bot.i18n import Translator
 from destinies.bot.keyboards import back_to_menu, main_menu
 from destinies.bot.reply_keyboards import answer_in_mode, enter_mode
 from destinies.bot.routers.history import show_stories
-from destinies.bot.routers.story_setup import open_new_story
+from destinies.bot.routers.story_setup import open_new_story, open_random_story
 from destinies.bot.session import ChatMode, PlaySession
 from destinies.db.repository import Repository
 from destinies.story.context import narrator_texts
@@ -83,6 +83,8 @@ async def on_menu(
         await enter_mode(target, translator, session, ChatMode.MENU)
     elif parsed.part == "new":
         await open_new_story(target, user, translator, state)
+    elif parsed.part == "random":
+        await open_random_story(target, translator, state)
     elif parsed.part == "help":
         await target.answer(translator.t("help_text"), reply_markup=back_to_menu(translator))
     elif parsed.part == "about":

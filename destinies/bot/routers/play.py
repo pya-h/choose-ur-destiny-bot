@@ -112,9 +112,12 @@ async def run_opening(
     config: PlayConfig = DEFAULT_PLAY_CONFIG,
     preferred: ProviderModel | None = None,
     stream_mode: StreamMode = StreamMode.LIVE,
+    keep_setup_title: bool = False,
 ) -> TurnResult | None:
     async def run(sink: EventSink) -> TurnResult:
-        return await engine.start_story(setup, on_event=sink, preferred=preferred)
+        return await engine.start_story(
+            setup, on_event=sink, preferred=preferred, keep_setup_title=keep_setup_title
+        )
 
     return await _deliver(
         message,

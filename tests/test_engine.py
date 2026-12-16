@@ -65,12 +65,14 @@ def _section(
     synopsis: str = "Mara holds a brass key.",
     facts: tuple[str, ...] = ("the key is brass",),
     reason: str | None = None,
+    title: str | None = None,
 ) -> str:
     meta = {
         "status": status,
         "synopsis": synopsis,
         "facts": list(facts),
         "chapter": None,
+        "title": title,
         "reason": reason,
     }
     return f"{prose}\n[[DESTINY_META]]\n{json.dumps(meta)}\n[[/DESTINY_META]]"
@@ -153,6 +155,7 @@ async def test_three_chunk_opening_with_meta(repository: Repository) -> None:
             "synopsis": "Mara stands on wet stones; something knocks on the pier.",
             "facts": ["lanterns are out", "Mara has a brass key"],
             "chapter": "The Dark Pier",
+            "title": "The Dark Pier",
             "reason": None,
         }
     )
@@ -191,9 +194,59 @@ async def test_three_chunk_opening_with_meta(repository: Repository) -> None:
     assert result.prose == opening_prose
     story = await repository.get_story(1, "story-1")
     assert story is not None
-    assert story.title == "The Harbour Key"
+    assert story.title == "The Dark Pier"
     assert story.synopsis == "Mara stands on wet stones; something knocks on the pier."
     assert len(await repository.recent_turns(story.id, 10)) == 1
+
+
+async def test_opening_title_is_cleaned(repository: Repository) -> None:
+    engine, _ = _engine(
+        repository, _section("Rain fell.", title="  The   [[DESTINY_META]] Brass Door  ")
+    )
+
+    result = await engine.start_story(_setup())
+
+    assert result.persisted is True
+    assert result.story.title == "The Brass Door"
+
+
+async def test_opening_title_is_capped(repository: Repository) -> None:
+    engine, _ = _engine(repository, _section("Rain fell.", title="x" * 200))
+
+    result = await engine.start_story(_setup())
+
+    assert result.persisted is True
+    assert len(result.story.title) == 80
+    assert result.story.title == "x" * 80
+
+
+async def test_opening_title_falls_back_to_genre_and_date(repository: Repository) -> None:
+    engine, _ = _engine(repository, _section("Rain fell."))
+    result = await engine.start_story(_setup())
+
+    assert result.persisted is True
+    assert result.story.title == "Mystery · 2026-01-01"
+
+
+async def test_keep_setup_title_preserves_daily_title(repository: Repository) -> None:
+    engine, _ = _engine(repository, _section("Rain fell.", title="Ignored Title"))
+    daily_setup = StorySetup(
+        user_id=1,
+        title="Daily Challenge · 2026-01-01",
+        genre="mystery",
+        seed="a stranger with a brass key",
+        protagonist="Mara",
+        language=Language.EN,
+        pov=POV.THIRD,
+        tone=Tone.BALANCED,
+        difficulty=Difficulty.BALANCED,
+        section_length=SectionLength.SHORT,
+    )
+
+    result = await engine.start_story(daily_setup, keep_setup_title=True)
+
+    assert result.persisted is True
+    assert result.story.title == "Daily Challenge · 2026-01-01"
 
 
 async def test_invalid_model_action_is_not_persisted(repository: Repository) -> None:

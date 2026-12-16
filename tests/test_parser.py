@@ -94,6 +94,15 @@ def test_facts_and_text_fields_are_capped() -> None:
     assert len(meta.synopsis) <= 2_000
 
 
+def test_title_is_parsed_and_capped() -> None:
+    raw = json.dumps({"status": "ongoing", "title": "T" * 120})
+    meta = parse_section(f"P. [[DESTINY_META]] {raw} [[/DESTINY_META]]").meta
+
+    assert meta.title == "T" * 80
+    blank = parse_section('P. [[DESTINY_META]] {"title":"   "} [[/DESTINY_META]]').meta
+    assert blank.title is None
+
+
 def test_marker_variants_are_hidden_and_parsed() -> None:
     parser = MetaParser()
     visible = "".join(

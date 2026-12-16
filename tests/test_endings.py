@@ -88,7 +88,8 @@ def test_ending_keyboard_offers_export_read_and_new() -> None:
 
 
 async def test_resume_query_restores_title_synopsis_and_last_beat(repository: Repository) -> None:
-    from destinies.bot.routers.menu import _continue  # pyright: ignore[reportPrivateUsage]
+    from destinies.bot.routers.menu import continue_story
+    from destinies.bot.session import PlaySession
     from destinies.story.models import User, UserPreferences
 
     await repository.upsert_user(1, "p", "P", NOW)
@@ -108,7 +109,7 @@ async def test_resume_query_restores_title_synopsis_and_last_beat(repository: Re
         created_at=NOW,
         last_seen_at=NOW,
     )
-    await _continue(target, TR, user, repository)
+    await continue_story(target, TR, user, repository, PlaySession())
 
     rendered = sent[-1]["text"]
     assert story.title in rendered

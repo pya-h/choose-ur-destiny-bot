@@ -12,8 +12,9 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMar
 
 from destinies.bot.callbacks import decode, encode
 from destinies.bot.i18n import Translator
+from destinies.bot.reply_keyboards import answer_in_mode
 from destinies.bot.routers.play import notify_story_achievements, run_opening
-from destinies.bot.session import DEFAULT_PLAY_CONFIG, PlayConfig, PlaySession
+from destinies.bot.session import DEFAULT_PLAY_CONFIG, ChatMode, PlayConfig, PlaySession
 from destinies.db.repository import Repository
 from destinies.story.engine import StoryEngine
 from destinies.story.genres import (
@@ -510,7 +511,7 @@ async def on_confirm(
     data = await state.get_data()
     setup = _setup_from(user, data)
     await state.clear()
-    await target.answer(translator.t("ns_writing"))
+    await answer_in_mode(target, translator, session, ChatMode.PLAYING, translator.t("ns_writing"))
 
     result = await run_opening(
         message=target,

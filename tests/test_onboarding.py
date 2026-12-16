@@ -10,7 +10,12 @@ from aiogram.filters.command import CommandObject
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.storage.base import StorageKey
 from aiogram.fsm.storage.memory import MemoryStorage
-from aiogram.types import BotCommandScopeAllPrivateChats, BotCommandScopeDefault, MenuButtonCommands
+from aiogram.types import (
+    BotCommandScopeAllPrivateChats,
+    BotCommandScopeDefault,
+    MenuButtonCommands,
+    ReplyKeyboardMarkup,
+)
 
 from destinies.bot.callbacks import encode
 from destinies.bot.i18n import translator_for
@@ -21,6 +26,7 @@ from destinies.bot.routers.onboarding import (
     start,
 )
 from destinies.bot.routers.story_setup import NewStory
+from destinies.bot.session import PlaySession
 from destinies.db.repository import Repository
 from destinies.story.models import Language, User, UserPreferences
 from tests.bot_support import FakeBot, make_callback, make_message
@@ -52,7 +58,9 @@ async def test_fresh_account_sees_the_language_picker(repository: Repository) ->
     message, sent = make_message()
     user = _user(onboarded=False)
 
-    await start(message, user, repository, translator_for(Language.EN), _command(), _state())
+    await start(
+        message, user, repository, translator_for(Language.EN), _command(), _state(), PlaySession()
+    )
 
     assert sent, "answer expected"
     markup = sent[-1]["reply_markup"]
@@ -68,11 +76,16 @@ async def test_returning_user_gets_the_main_menu(repository: Repository) -> None
     message, sent = make_message()
     user = _user(onboarded=True, language=Language.FA)
 
-    await start(message, user, repository, translator_for(Language.FA), _command(), _state())
+    await start(
+        message, user, repository, translator_for(Language.FA), _command(), _state(), PlaySession()
+    )
 
-    markup = sent[-1]["reply_markup"]
-    buttons = [button for row in markup.inline_keyboard for button in row]
+    menu, keyboard = sent[0], sent[1]
+    buttons = [button for row in menu["reply_markup"].inline_keyboard for button in row]
     assert any(button.text == translator_for(Language.FA).t("btn_new_story") for button in buttons)
+    # the persistent menu keyboard follows the inline menu, in the player's language
+    assert isinstance(keyboard["reply_markup"], ReplyKeyboardMarkup)
+    assert keyboard["text"] == translator_for(Language.FA).t("kb_mode_menu")
 
 
 async def test_picking_persian_persists_and_rerenders_welcome_in_persian(
@@ -83,15 +96,16 @@ async def test_picking_persian_persists_and_rerenders_welcome_in_persian(
     message, sent = make_message()
     callback, _answered = make_callback(encode("lang", "fa"), message=message)
 
-    await on_language(callback, user, repository, _state())
+    await on_language(callback, user, repository, _state(), PlaySession())
 
     updated = await repository.get_user(1)
     assert updated is not None
     assert updated.preferences.language is Language.FA
     assert updated.onboarded is True
 
-    rendered = sent[-1]
+    rendered = sent[0]
     assert rendered["text"].startswith("خوش برگشتی")
+    assert isinstance(sent[-1]["reply_markup"], ReplyKeyboardMarkup)
     markup = rendered["reply_markup"]
     buttons = [button for row in markup.inline_keyboard for button in row]
     assert any(button.text == translator_for(Language.FA).t("btn_new_story") for button in buttons)
@@ -166,7 +180,15 @@ async def test_deep_link_new_opens_the_new_story_flow(repository: Repository) ->
     user = _user(onboarded=True)
     state = _state()
 
-    await start(message, user, repository, translator_for(Language.EN), _command(args="new"), state)
+    await start(
+        message,
+        user,
+        repository,
+        translator_for(Language.EN),
+        _command(args="new"),
+        state,
+        PlaySession(),
+    )
 
     assert await state.get_state() == NewStory.GENRE
 
@@ -176,10 +198,11 @@ async def test_stale_language_callback_is_answered_safely(repository: Repository
     user = _user()
     callback, _answered = make_callback(encode("lang", "xx"), message=message)
 
-    await on_language(callback, user, repository, _state())
+    await on_language(callback, user, repository, _state(), PlaySession())
     await on_language(
         make_callback("garbage", message=message)[0],
         user,
         repository,
         _state(),
+        PlaySession(),
     )

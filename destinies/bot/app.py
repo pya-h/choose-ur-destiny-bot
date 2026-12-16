@@ -8,6 +8,7 @@ from aiogram import Bot, Dispatcher
 
 from destinies.bot.middlewares import ErrorBoundaryMiddleware, UserMiddleware
 from destinies.bot.routers import (
+    buttons,
     daily,
     endings,
     export,
@@ -99,6 +100,8 @@ def build_dispatcher(
         dispatcher["model_registry"] = llm.registry
         dispatcher["health_registry"] = llm.health
     dispatcher.include_router(onboarding.router)
+    # before the wizard and play loop, so a pressed label never becomes story text
+    dispatcher.include_router(buttons.router)
     dispatcher.include_router(story_setup.router)
     dispatcher.include_router(play.router)
     dispatcher.include_router(endings.router)

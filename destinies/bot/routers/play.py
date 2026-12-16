@@ -23,8 +23,9 @@ from aiogram.types import (
 
 from destinies.bot.callbacks import decode, encode
 from destinies.bot.i18n import Translator
+from destinies.bot.reply_keyboards import enter_mode
 from destinies.bot.routers.endings import ending_keyboard, render_ending
-from destinies.bot.session import DEFAULT_PLAY_CONFIG, PlayConfig, PlaySession
+from destinies.bot.session import DEFAULT_PLAY_CONFIG, ChatMode, PlayConfig, PlaySession
 from destinies.bot.streaming import AiogramTransport, StreamConfig, StreamingMessage, StreamRuntime
 from destinies.db.repository import Repository
 from destinies.llm.errors import DAILY_BUDGET_EXCEEDED_MESSAGE, REFUSAL_MESSAGE, LlmError
@@ -273,6 +274,9 @@ async def _deliver(
                 render_ending(translator, result.story, result.meta.reason),
                 reply_markup=ending_keyboard(translator, result.story.id),
             )
+            await enter_mode(message, translator, session, ChatMode.FINISHED)
+        elif result is not None and result.persisted:
+            await enter_mode(message, translator, session, ChatMode.PLAYING)
         return result
 
 
@@ -365,8 +369,17 @@ async def on_recap(
 ) -> None:
     await callback.answer()
     target = _message_of(callback)
-    if target is None:
-        return
+    if target is not None:
+        await send_recap(target, translator, user, repository, engine)
+
+
+async def send_recap(
+    target: Message,
+    translator: Translator,
+    user: User,
+    repository: Repository,
+    engine: StoryEngine,
+) -> None:
     story = await repository.get_active_story(user.user_id)
     if story is None:
         await target.answer(translator.t("no_active_story"))
@@ -607,6 +620,7 @@ async def on_end_confirm(
             render_ending(translator, ended),
             reply_markup=ending_keyboard(translator, ended.id),
         )
+        await enter_mode(target, translator, session, ChatMode.FINISHED)
         await notify_story_achievements(target, translator, repository, user.user_id, ended)
 
 

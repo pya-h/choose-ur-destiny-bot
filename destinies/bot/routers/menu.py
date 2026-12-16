@@ -10,8 +10,10 @@ from aiogram.types import CallbackQuery, Message
 from destinies.bot.callbacks import decode
 from destinies.bot.i18n import Translator
 from destinies.bot.keyboards import back_to_menu, main_menu
+from destinies.bot.reply_keyboards import answer_in_mode, enter_mode
 from destinies.bot.routers.history import show_stories
 from destinies.bot.routers.story_setup import open_new_story
+from destinies.bot.session import ChatMode, PlaySession
 from destinies.db.repository import Repository
 from destinies.story.context import narrator_texts
 from destinies.story.models import User
@@ -27,9 +29,12 @@ async def render_menu(target: Message, translator: Translator) -> None:
 
 
 @router.message(Command("menu"))
-async def cmd_menu(message: Message, translator: Translator, state: FSMContext) -> None:
+async def cmd_menu(
+    message: Message, translator: Translator, state: FSMContext, session: PlaySession
+) -> None:
     await state.clear()
     await render_menu(message, translator)
+    await enter_mode(message, translator, session, ChatMode.MENU)
 
 
 @router.message(Command("continue"))
@@ -39,9 +44,10 @@ async def cmd_continue(
     user: User,
     repository: Repository,
     state: FSMContext,
+    session: PlaySession,
 ) -> None:
     await state.clear()
-    await _continue(message, translator, user, repository)
+    await continue_story(message, translator, user, repository, session)
 
 
 @router.message(Command("help"))
@@ -63,6 +69,7 @@ async def on_menu(
     user: User,
     repository: Repository,
     state: FSMContext,
+    session: PlaySession,
 ) -> None:
     parsed = decode(callback.data or "")
     await callback.answer()
@@ -73,6 +80,7 @@ async def on_menu(
     target = callback.message
     if parsed.part in {"home", ""}:
         await render_menu(target, translator)
+        await enter_mode(target, translator, session, ChatMode.MENU)
     elif parsed.part == "new":
         await open_new_story(target, user, translator, state)
     elif parsed.part == "help":
@@ -83,14 +91,15 @@ async def on_menu(
         await show_stories(target, translator, user, repository)
     elif parsed.part == "continue":
         story_id = parsed.parts[1] if len(parsed.parts) > 1 else None
-        await _continue(target, translator, user, repository, story_id)
+        await continue_story(target, translator, user, repository, session, story_id)
 
 
-async def _continue(
+async def continue_story(
     target: Message,
     translator: Translator,
     user: User,
     repository: Repository,
+    session: PlaySession,
     story_id: str | None = None,
 ) -> None:
     story = None
@@ -110,4 +119,4 @@ async def _continue(
     if story.synopsis:
         lines.append(translator.t("recap_synopsis", synopsis=story.synopsis))
     lines.extend(beats)
-    await target.answer("\n\n".join(lines), reply_markup=main_menu(translator))
+    await answer_in_mode(target, translator, session, ChatMode.PLAYING, "\n\n".join(lines))

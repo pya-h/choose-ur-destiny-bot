@@ -21,6 +21,8 @@ in progress.
   final-only mode; undo and recap ("Previously on…"). Live is the default;
   Telegram draft Stop and `/stop` cancel an active generation.
 - Suggest, Surprise me, Codex.
+- A persistent keyboard that follows the chat: menu shortcuts, in-story Recap/Codex/End
+  story, and Export/Cover/New story after an ending.
 - Typographic cover image (PNG; embedded in PDF/EPUB exports).
 - Achievements: first story, first ending, genre explorer, 50 turns, 10k words,
   brutal survivor; `/achievements` lists them.

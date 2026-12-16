@@ -8,8 +8,9 @@ from aiogram.fsm.context import FSMContext
 from aiogram.types import Message
 
 from destinies.bot.i18n import Translator
+from destinies.bot.reply_keyboards import answer_in_mode
 from destinies.bot.routers.play import notify_story_achievements, run_opening
-from destinies.bot.session import DEFAULT_PLAY_CONFIG, PlayConfig, PlaySession
+from destinies.bot.session import DEFAULT_PLAY_CONFIG, ChatMode, PlayConfig, PlaySession
 from destinies.db.repository import Repository
 from destinies.story.daily import daily_challenge
 from destinies.story.engine import StoryEngine
@@ -49,13 +50,12 @@ async def cmd_daily(
         await message.answer(translator.t("still_writing"))
         return
 
-    await message.answer(
-        translator.t(
-            "daily_intro",
-            genre=genre_label(challenge.genre, user.preferences.language),
-            premise=challenge.premise,
-        )
+    intro = translator.t(
+        "daily_intro",
+        genre=genre_label(challenge.genre, user.preferences.language),
+        premise=challenge.premise,
     )
+    await answer_in_mode(message, translator, session, ChatMode.PLAYING, intro)
 
     setup = StorySetup(
         user_id=user.user_id,

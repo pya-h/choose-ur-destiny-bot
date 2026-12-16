@@ -220,5 +220,10 @@
   "undo_opening": "La apertura no se puede deshacer. Termina la historia y empieza una nueva.",
   "slow_down": "Un momento: dale un segundo a la historia antes de la siguiente acción.",
   "stopped_footer": "Detenido. Esta sección no se guardó; la historia sigue donde la dejaste.",
-  "action_text_only": "Describe lo que haces con palabras: el narrador solo lee texto."
+  "action_text_only": "Describe lo que haces con palabras: el narrador solo lee texto.",
+  "kb_random": "Historia al azar",
+  "kb_menu": "Menú",
+  "kb_mode_menu": "Los atajos principales están en el teclado de abajo.",
+  "kb_mode_playing": "Escribe lo que haces a continuación o usa el teclado de abajo.",
+  "kb_mode_finished": "Exporta esta historia o empieza una nueva desde el teclado de abajo."
 }

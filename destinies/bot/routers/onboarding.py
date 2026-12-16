@@ -22,7 +22,9 @@ from aiogram.types import (
 from destinies.bot.callbacks import decode
 from destinies.bot.i18n import Translator, translator_for
 from destinies.bot.keyboards import language_keyboard, main_menu
+from destinies.bot.reply_keyboards import enter_mode
 from destinies.bot.routers.story_setup import open_new_story
+from destinies.bot.session import ChatMode, PlaySession
 from destinies.db.repository import Repository
 from destinies.story.models import Language, User
 
@@ -63,6 +65,7 @@ async def start(
     translator: Translator,
     command: CommandObject,
     state: FSMContext,
+    session: PlaySession,
 ) -> None:
     if not user.onboarded:
         await state.clear()
@@ -80,6 +83,7 @@ async def start(
         translator.t("welcome_back", name=name),
         reply_markup=main_menu(translator),
     )
+    await enter_mode(message, translator, session, ChatMode.MENU)
 
 
 @router.message(Command("language"))
@@ -94,6 +98,7 @@ async def on_language(
     user: User,
     repository: Repository,
     state: FSMContext,
+    session: PlaySession,
 ) -> None:
     parsed = decode(callback.data or "")
     if parsed is None or not parsed.part:
@@ -117,6 +122,9 @@ async def on_language(
             await callback.message.edit_text(rendered, reply_markup=main_menu(tr))
         except TelegramBadRequest:
             await callback.message.answer(rendered, reply_markup=main_menu(tr))
+        # the keyboard on screen is in the old language, so resend it even in the same mode
+        session.chat_mode = None
+        await enter_mode(callback.message, tr, session, ChatMode.MENU)
 
 
 async def register_all_commands(bot: Bot) -> None:

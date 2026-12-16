@@ -191,7 +191,8 @@ async def test_story_view_buttons_and_content(repository: Repository) -> None:
 
 
 async def test_continue_switches_to_the_chosen_active_story(repository: Repository) -> None:
-    from destinies.bot.routers.menu import _continue  # pyright: ignore[reportPrivateUsage]
+    from destinies.bot.routers.menu import continue_story
+    from destinies.bot.session import PlaySession
 
     await repository.upsert_user(1, "p", "P", NOW)
     older = _story("older", status=StoryStatus.ACTIVE, updated_at=NOW)
@@ -201,7 +202,7 @@ async def test_continue_switches_to_the_chosen_active_story(repository: Reposito
     assert (await repository.get_active_story(1)) == newer
 
     target, _ = make_message()
-    await _continue(target, TR, _user(), repository, older.id)
+    await continue_story(target, TR, _user(), repository, PlaySession(), older.id)
 
     active = await repository.get_active_story(1)
     assert active is not None

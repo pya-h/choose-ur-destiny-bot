@@ -220,5 +220,10 @@
   "undo_opening": "L’ouverture ne peut pas être annulée. Terminez l’histoire et commencez-en une nouvelle.",
   "slow_down": "Un instant : laissez une seconde à l’histoire avant l’action suivante.",
   "stopped_footer": "Arrêté. Cette section n’a pas été enregistrée ; l’histoire reste où vous l’avez laissée.",
-  "action_text_only": "Décrivez ce que vous faites avec des mots : le narrateur ne lit que du texte."
+  "action_text_only": "Décrivez ce que vous faites avec des mots : le narrateur ne lit que du texte.",
+  "kb_random": "Histoire au hasard",
+  "kb_menu": "Menu",
+  "kb_mode_menu": "Les raccourcis principaux sont sur le clavier ci-dessous.",
+  "kb_mode_playing": "Écrivez ce que vous faites ensuite, ou utilisez le clavier ci-dessous.",
+  "kb_mode_finished": "Exportez cette histoire ou commencez-en une nouvelle depuis le clavier ci-dessous."
 }

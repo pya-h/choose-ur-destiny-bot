@@ -220,5 +220,10 @@
   "undo_opening": "Der Anfang lässt sich nicht rückgängig machen. Beende die Geschichte und starte eine neue.",
   "slow_down": "Einen Moment – gib der Geschichte eine Sekunde vor der nächsten Aktion.",
   "stopped_footer": "Gestoppt. Dieser Abschnitt wurde nicht gespeichert; die Geschichte steht, wo du warst.",
-  "action_text_only": "Beschreibe in Worten, was du tust – der Erzähler liest nur Text."
+  "action_text_only": "Beschreibe in Worten, was du tust – der Erzähler liest nur Text.",
+  "kb_random": "Zufallsgeschichte",
+  "kb_menu": "Menü",
+  "kb_mode_menu": "Die wichtigsten Abkürzungen findest du auf der Tastatur unten.",
+  "kb_mode_playing": "Schreib, was du als Nächstes tust, oder nutze die Tastatur unten.",
+  "kb_mode_finished": "Exportiere diese Geschichte oder starte über die Tastatur unten eine neue."
 }

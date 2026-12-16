@@ -220,5 +220,10 @@
   "undo_opening": "The opening can't be undone. End the story and start a new one instead.",
   "slow_down": "One moment — give the story a second to breathe before the next action.",
   "stopped_footer": "Stopped. This section was not saved; the story is where you left it.",
-  "action_text_only": "Describe what you do in words — the narrator only reads text."
+  "action_text_only": "Describe what you do in words — the narrator only reads text.",
+  "kb_random": "Random story",
+  "kb_menu": "Menu",
+  "kb_mode_menu": "The main shortcuts are on the keyboard below.",
+  "kb_mode_playing": "Type what you do next, or use the keyboard below.",
+  "kb_mode_finished": "Export this story or start a new one from the keyboard below."
 }

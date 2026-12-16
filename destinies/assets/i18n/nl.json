@@ -220,5 +220,10 @@
   "undo_opening": "De opening kan niet ongedaan worden gemaakt. Beëindig het verhaal en begin een nieuw.",
   "slow_down": "Even geduld — geef het verhaal een seconde voor de volgende actie.",
   "stopped_footer": "Gestopt. Dit deel is niet opgeslagen; het verhaal staat waar je het liet.",
-  "action_text_only": "Beschrijf in woorden wat je doet — de verteller leest alleen tekst."
+  "action_text_only": "Beschrijf in woorden wat je doet — de verteller leest alleen tekst.",
+  "kb_random": "Willekeurig verhaal",
+  "kb_menu": "Menu",
+  "kb_mode_menu": "De belangrijkste snelkoppelingen staan op het toetsenbord hieronder.",
+  "kb_mode_playing": "Typ wat je hierna doet, of gebruik het toetsenbord hieronder.",
+  "kb_mode_finished": "Exporteer dit verhaal of begin een nieuw via het toetsenbord hieronder."
 }

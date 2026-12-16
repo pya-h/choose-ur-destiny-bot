@@ -30,3 +30,6 @@ async def test_build_dispatcher_registers_routers_and_middleware(repository: Rep
     }
     assert {"UserMiddleware", "ErrorBoundaryMiddleware"} <= middleware_names
     assert dispatcher["engine"] is not None
+    names = [router.name for router in dispatcher.sub_routers]
+    # a pressed keyboard label must never reach the wizard or become a story action
+    assert names.index("buttons") < names.index("story_setup") < names.index("play")

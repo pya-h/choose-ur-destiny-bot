@@ -6,6 +6,15 @@ import asyncio
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from enum import StrEnum
+
+
+class ChatMode(StrEnum):
+    """Which reply keyboard the chat currently shows."""
+
+    MENU = "menu"
+    PLAYING = "playing"
+    FINISHED = "finished"
 
 
 class DraftSupportRegistry:
@@ -104,6 +113,8 @@ class PlaySession:
     last_action_at: float = 0.0
     active: asyncio.Task[object] | None = None
     active_draft_id: int | None = None
+    # None until a keyboard was sent in this process, so a restart re-sends it once
+    chat_mode: ChatMode | None = None
     suggestions_story_id: str | None = None
     suggestions: tuple[str, ...] = ()
     touched_at: float = 0.0

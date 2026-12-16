@@ -23,10 +23,11 @@ from destinies.bot.callbacks import decode
 from destinies.bot.i18n import Translator, translator_for
 from destinies.bot.keyboards import language_keyboard, main_menu
 from destinies.bot.reply_keyboards import enter_mode
-from destinies.bot.routers.story_setup import open_new_story
+from destinies.bot.routers.story_setup import open_new_story, open_seed_story
 from destinies.bot.session import ChatMode, PlaySession
 from destinies.db.repository import Repository
 from destinies.story.models import Language, User
+from destinies.story.seeds import SEED_PREFIX
 
 router = Router(name="onboarding")
 logger = logging.getLogger(__name__)
@@ -66,15 +67,32 @@ async def start(
     command: CommandObject,
     state: FSMContext,
     session: PlaySession,
+    bot_username: str = "",
 ) -> None:
+    args = command.args or ""
     if not user.onboarded:
         await state.clear()
+        if args.startswith(SEED_PREFIX):
+            await state.update_data(pending_seed=args, pending_bot_username=bot_username)
         prompt = translator_for(Language.EN).t("welcome_new")
         await message.answer(prompt, reply_markup=language_keyboard())
         return
 
-    if command.args == "new":
-        await open_new_story(message, user, translator, state)
+    if args == "new":
+        await open_new_story(message, user, translator, state, bot_username=bot_username)
+        return
+
+    if args.startswith(SEED_PREFIX):
+        if await open_seed_story(
+            message, translator, state, repository, args, bot_username=bot_username
+        ):
+            await enter_mode(message, translator, session, ChatMode.MENU)
+            return
+        await message.answer(
+            translator.t("welcome_back", name=_display_name(message, user)),
+            reply_markup=main_menu(translator),
+        )
+        await enter_mode(message, translator, session, ChatMode.MENU)
         return
 
     await state.clear()
@@ -99,6 +117,7 @@ async def on_language(
     repository: Repository,
     state: FSMContext,
     session: PlaySession,
+    bot_username: str = "",
 ) -> None:
     parsed = decode(callback.data or "")
     if parsed is None or not parsed.part:
@@ -110,12 +129,27 @@ async def on_language(
         await callback.answer()
         return
 
+    state_data = await state.get_data()
+    pending_seed = state_data.get("pending_seed")
+    pending_bot_username = state_data.get("pending_bot_username")
     await state.clear()
     await repository.set_language(user.user_id, language)
     tr = translator_for(language)
     await callback.answer(tr.t("language_set", language=language.native_name))
 
     if isinstance(callback.message, Message):
+        if isinstance(pending_seed, str):
+            seed_bot = (
+                pending_bot_username
+                if isinstance(pending_bot_username, str) and pending_bot_username
+                else bot_username
+            )
+            if await open_seed_story(
+                callback.message, tr, state, repository, pending_seed, bot_username=seed_bot
+            ):
+                session.chat_mode = None
+                await enter_mode(callback.message, tr, session, ChatMode.MENU)
+                return
         name = user.first_name or user.username or "friend"
         rendered = tr.t("welcome_back", name=name)
         try:

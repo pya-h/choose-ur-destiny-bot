@@ -32,6 +32,7 @@ async def cmd_daily(
     bot: Bot,
     state: FSMContext,
     play_config: PlayConfig = DEFAULT_PLAY_CONFIG,
+    bot_username: str = "",
 ) -> None:
     await state.clear()
     day = utc_date()
@@ -82,6 +83,7 @@ async def cmd_daily(
         preferred=user.preferences.preferred,
         stream_mode=user.preferences.stream_mode,
         keep_setup_title=True,
+        bot_username=bot_username,
     )
     if result is not None and result.persisted:
         recorded = await repository.record_daily_attempt(

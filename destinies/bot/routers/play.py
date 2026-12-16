@@ -42,6 +42,7 @@ from destinies.story.engine import (
     UndoUnavailableError,
 )
 from destinies.story.models import ProviderModel, Story, StorySetup, StreamMode, User
+from destinies.story.seeds import seed_link_for_story
 from destinies.story.state import compact_state_line, has_state, state_from_json
 from destinies.story.text import MAX_ACTION_LENGTH, has_control_characters
 
@@ -119,6 +120,7 @@ async def run_opening(
     preferred: ProviderModel | None = None,
     stream_mode: StreamMode = StreamMode.LIVE,
     keep_setup_title: bool = False,
+    bot_username: str = "",
 ) -> TurnResult | None:
     async def run(sink: EventSink) -> TurnResult:
         return await engine.start_story(
@@ -135,6 +137,7 @@ async def run_opening(
         config=config,
         stream_mode=stream_mode,
         is_private=message.chat.type == ChatType.PRIVATE,
+        bot_username=bot_username,
     )
 
 
@@ -151,6 +154,7 @@ async def run_action(
     config: PlayConfig = DEFAULT_PLAY_CONFIG,
     preferred: ProviderModel | None = None,
     stream_mode: StreamMode = StreamMode.LIVE,
+    bot_username: str = "",
 ) -> TurnResult | None:
     story = await story_repository.get_active_story(user_id)
     if story is None:
@@ -173,6 +177,7 @@ async def run_action(
         config=config,
         stream_mode=stream_mode,
         is_private=message.chat.type == ChatType.PRIVATE,
+        bot_username=bot_username,
     )
 
 
@@ -187,6 +192,7 @@ async def _deliver(
     config: PlayConfig = DEFAULT_PLAY_CONFIG,
     stream_mode: StreamMode = StreamMode.LIVE,
     is_private: bool = True,
+    bot_username: str = "",
 ) -> TurnResult | None:
     if session.lock.locked():
         await message.answer(translator.t("still_writing"))
@@ -298,7 +304,12 @@ async def _deliver(
 
         if result is not None and result.finished:
             await message.answer(
-                render_ending(translator, result.story, result.meta.reason),
+                render_ending(
+                    translator,
+                    result.story,
+                    result.meta.reason,
+                    seed_link=seed_link_for_story(bot_username, result.story),
+                ),
                 reply_markup=ending_keyboard(translator, result.story.id),
             )
             await enter_mode(message, translator, session, ChatMode.FINISHED)
@@ -339,6 +350,7 @@ async def on_action(
     engine: StoryEngine,
     bot: Bot,
     play_config: PlayConfig = DEFAULT_PLAY_CONFIG,
+    bot_username: str = "",
 ) -> None:
     raw = message.text or ""
     if not raw.strip():
@@ -373,6 +385,7 @@ async def on_action(
         config=play_config,
         preferred=user.preferences.preferred,
         stream_mode=user.preferences.stream_mode,
+        bot_username=bot_username,
     )
     if result is not None and result.persisted:
         await notify_story_achievements(message, translator, repository, user_id, result.story)
@@ -463,6 +476,7 @@ async def on_retry(
     session: PlaySession,
     bot: Bot,
     play_config: PlayConfig = DEFAULT_PLAY_CONFIG,
+    bot_username: str = "",
 ) -> None:
     await callback.answer()
     target = _message_of(callback)
@@ -493,6 +507,7 @@ async def on_retry(
         user_id=user.user_id,
         config=play_config,
         stream_mode=user.preferences.stream_mode,
+        bot_username=bot_username,
     )
     if result is not None and result.persisted:
         await notify_story_achievements(target, translator, repository, user.user_id, result.story)
@@ -546,6 +561,7 @@ async def on_suggest_pick(
     engine: StoryEngine,
     bot: Bot,
     play_config: PlayConfig = DEFAULT_PLAY_CONFIG,
+    bot_username: str = "",
 ) -> None:
     await callback.answer()
     target = _message_of(callback)
@@ -575,6 +591,7 @@ async def on_suggest_pick(
         config=play_config,
         preferred=user.preferences.preferred,
         stream_mode=user.preferences.stream_mode,
+        bot_username=bot_username,
     )
     if result is not None and result.persisted:
         await notify_story_achievements(target, translator, repository, user.user_id, result.story)
@@ -590,6 +607,7 @@ async def on_surprise(
     engine: StoryEngine,
     bot: Bot,
     play_config: PlayConfig = DEFAULT_PLAY_CONFIG,
+    bot_username: str = "",
 ) -> None:
     await callback.answer()
     target = _message_of(callback)
@@ -617,6 +635,7 @@ async def on_surprise(
         config=play_config,
         preferred=user.preferences.preferred,
         stream_mode=user.preferences.stream_mode,
+        bot_username=bot_username,
     )
     if result is not None and result.persisted:
         await notify_story_achievements(target, translator, repository, user.user_id, result.story)
@@ -672,6 +691,7 @@ async def on_end_confirm(
     repository: Repository,
     engine: StoryEngine,
     session: PlaySession,
+    bot_username: str = "",
 ) -> None:
     await callback.answer()
     target = _message_of(callback)
@@ -689,7 +709,11 @@ async def on_end_confirm(
     ended = await engine.end_story(story)
     if target is not None:
         await target.answer(
-            render_ending(translator, ended),
+            render_ending(
+                translator,
+                ended,
+                seed_link=seed_link_for_story(bot_username, ended),
+            ),
             reply_markup=ending_keyboard(translator, ended.id),
         )
         await enter_mode(target, translator, session, ChatMode.FINISHED)

@@ -70,6 +70,14 @@ def test_render_ending_without_reason() -> None:
     assert "Why it ended" not in rendered
 
 
+def test_render_ending_includes_the_seed_link_when_available() -> None:
+    link = "https://t.me/destinies_bot?start=seed_ABCDEFGHIJKLM"
+
+    rendered = render_ending(TR, _story(), seed_link=link)
+
+    assert TR.t("seed_link_line", link=link) in rendered
+
+
 def test_ending_keyboard_offers_export_read_and_new() -> None:
     markup = ending_keyboard(TR, "s1")
     buttons = [button for row in markup.inline_keyboard for button in row]

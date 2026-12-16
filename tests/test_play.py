@@ -446,7 +446,7 @@ async def test_end_story_requires_confirmation_then_abandons(repository: Reposit
     await repository.create_story(_story())
 
     engine = StoryEngine(repository, cast("object", None), EngineConfig(context_tokens=1000))  # type: ignore[arg-type]
-    message, _sent = make_message()
+    message, sent = make_message()
 
     # ask for confirmation first
     confirm_prompt_cb, _ = make_callback(encode("turn", "end"), message=message)
@@ -457,12 +457,21 @@ async def test_end_story_requires_confirmation_then_abandons(repository: Reposit
     assert story.status is StoryStatus.ACTIVE
 
     confirm_cb, _ = make_callback(encode("turn", "end_confirm"), message=message, user_id=1)
-    await play.on_end_confirm(confirm_cb, TR, user, repository, engine, PlaySession())
+    await play.on_end_confirm(
+        confirm_cb,
+        TR,
+        user,
+        repository,
+        engine,
+        PlaySession(),
+        bot_username="destinies_bot",
+    )
 
     story = await repository.get_story(1, "s1")
     assert story is not None
     assert story.status is StoryStatus.ABANDONED
     assert story.ended_at is not None
+    assert any("https://t.me/destinies_bot?start=seed_" in str(item["text"]) for item in sent)
 
 
 async def test_deliver_finalize_failure_does_not_mask_or_crash(

@@ -29,12 +29,17 @@ async def on_button(
     state: FSMContext,
     bot: Bot,
     play_config: PlayConfig = DEFAULT_PLAY_CONFIG,
+    bot_username: str = "",
 ) -> None:
     match button:
         case ButtonAction.NEW:
-            await story_setup.open_new_story(message, user, translator, state)
+            await story_setup.open_new_story(
+                message, user, translator, state, bot_username=bot_username
+            )
         case ButtonAction.RANDOM:
-            await story_setup.open_random_story(message, translator, state)
+            await story_setup.open_random_story(
+                message, translator, state, repository=repository, bot_username=bot_username
+            )
         case ButtonAction.CONTINUE:
             await state.clear()
             await menu.continue_story(message, translator, user, repository, session)
@@ -42,7 +47,16 @@ async def on_button(
             await history.cmd_stories(message, translator, user, repository, state)
         case ButtonAction.DAILY:
             await daily.cmd_daily(
-                message, translator, user, repository, engine, session, bot, state, play_config
+                message,
+                translator,
+                user,
+                repository,
+                engine,
+                session,
+                bot,
+                state,
+                play_config,
+                bot_username,
             )
         case ButtonAction.SETTINGS:
             await settings.cmd_settings(message, translator, user, state)

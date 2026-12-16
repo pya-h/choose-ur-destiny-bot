@@ -248,5 +248,7 @@
   "codex_health": "Salud",
   "codex_location": "Ubicación",
   "codex_inventory": "Inventario",
-  "codex_companions": "Compañeros"
+  "codex_companions": "Compañeros",
+  "seed_link_line": "🔗 Comparte esta configuración: {link}",
+  "seed_invalid": "Esa semilla de historia no es válida o ha caducado."
 }

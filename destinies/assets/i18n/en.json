@@ -248,5 +248,7 @@
   "codex_health": "Health",
   "codex_location": "Location",
   "codex_inventory": "Inventory",
-  "codex_companions": "Companions"
+  "codex_companions": "Companions",
+  "seed_link_line": "🔗 Share this setup: {link}",
+  "seed_invalid": "That story seed is invalid or has expired."
 }

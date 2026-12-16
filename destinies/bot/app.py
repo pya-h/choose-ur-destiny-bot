@@ -56,12 +56,18 @@ async def run_bot(settings: Settings | None = None) -> None:
     sessions = SessionRegistry()
 
     bot = Bot(token=settings.telegram_bot_token.get_secret_value())
-    dispatcher = build_dispatcher(
-        repository, engine, llm=llm, play_config=play_config, sessions=sessions
-    )
 
     try:
         await bot.delete_webhook(drop_pending_updates=settings.drop_pending_updates)
+        bot_username = settings.telegram_bot_username or (await bot.me()).username or ""
+        dispatcher = build_dispatcher(
+            repository,
+            engine,
+            llm=llm,
+            play_config=play_config,
+            sessions=sessions,
+            bot_username=bot_username,
+        )
         await onboarding.register_all_commands(bot)
         await onboarding.set_command_menu_button(bot)
         await llm.health.refresh(llm.client, llm.registry.models)
@@ -88,6 +94,7 @@ def build_dispatcher(
     llm: LlmStack | None = None,
     play_config: PlayConfig = DEFAULT_PLAY_CONFIG,
     sessions: SessionRegistry | None = None,
+    bot_username: str = "",
 ) -> Dispatcher:
     dispatcher = Dispatcher()
     dispatcher.update.middleware(ErrorBoundaryMiddleware())
@@ -95,6 +102,7 @@ def build_dispatcher(
     dispatcher["repository"] = repository
     dispatcher["engine"] = engine
     dispatcher["play_config"] = play_config
+    dispatcher["bot_username"] = bot_username
     if llm is not None:
         dispatcher["llm_client"] = llm.client
         dispatcher["model_registry"] = llm.registry

@@ -70,6 +70,7 @@ async def on_menu(
     repository: Repository,
     state: FSMContext,
     session: PlaySession,
+    bot_username: str = "",
 ) -> None:
     parsed = decode(callback.data or "")
     await callback.answer()
@@ -82,9 +83,11 @@ async def on_menu(
         await render_menu(target, translator)
         await enter_mode(target, translator, session, ChatMode.MENU)
     elif parsed.part == "new":
-        await open_new_story(target, user, translator, state)
+        await open_new_story(target, user, translator, state, bot_username=bot_username)
     elif parsed.part == "random":
-        await open_random_story(target, translator, state)
+        await open_random_story(
+            target, translator, state, repository=repository, bot_username=bot_username
+        )
     elif parsed.part == "help":
         await target.answer(translator.t("help_text"), reply_markup=back_to_menu(translator))
     elif parsed.part == "about":

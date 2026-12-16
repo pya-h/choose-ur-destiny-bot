@@ -545,6 +545,16 @@ class Repository:
         )
         return inserted > 0
 
+    async def save_seed_code(self, code: str, setup_json: str, *, created_at: datetime) -> None:
+        await self._db.execute(
+            "INSERT OR IGNORE INTO seed_codes (code, setup_json, created_at) VALUES (?, ?, ?)",
+            (code, setup_json, to_iso(created_at)),
+        )
+
+    async def get_seed_code(self, code: str) -> str | None:
+        row = await self._db.fetch_one("SELECT setup_json FROM seed_codes WHERE code = ?", (code,))
+        return None if row is None else rows.text(row, "setup_json")
+
     async def daily_best_turns(self, user_id: int) -> int:
         row = await self._db.fetch_one(
             """

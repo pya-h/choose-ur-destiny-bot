@@ -248,5 +248,7 @@
   "codex_health": "سلامت",
   "codex_location": "مکان",
   "codex_inventory": "وسایل",
-  "codex_companions": "همراهان"
+  "codex_companions": "همراهان",
+  "seed_link_line": "🔗 اشتراک‌گذاری این تنظیمات: {link}",
+  "seed_invalid": "این بذر داستان نامعتبر است یا منقضی شده."
 }

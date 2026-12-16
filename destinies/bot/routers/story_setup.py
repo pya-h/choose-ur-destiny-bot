@@ -31,6 +31,13 @@ from destinies.story.models import (
     Tone,
     User,
 )
+from destinies.story.seeds import (
+    SeedSetup,
+    make_seed_setup,
+    resolve_seed,
+    seed_link,
+    store_seed,
+)
 from destinies.story.setup import random_setup
 from destinies.story.text import (
     MAX_CUSTOM_GENRE_LENGTH,
@@ -39,6 +46,7 @@ from destinies.story.text import (
     clean_user_text,
     has_control_characters,
 )
+from destinies.timeutil import utc_now
 
 router = Router(name="story_setup")
 
@@ -205,30 +213,45 @@ async def _go_premise(target: Message, translator: Translator, state: FSMContext
     await _render_premise(target, translator)
 
 
-async def _finish_step(target: Message, translator: Translator, state: FSMContext) -> bool:
+async def _finish_step(
+    target: Message,
+    translator: Translator,
+    state: FSMContext,
+    repository: Repository | None = None,
+) -> bool:
     data = await state.get_data()
     if not data.get("editing"):
         return False
     await state.update_data(editing=False)
-    await _go_confirm(target, translator, state)
+    await _go_confirm(target, translator, state, repository=repository)
     return True
 
 
 async def _after_premise(
-    target: Message, translator: Translator, state: FSMContext, *, premise: str | None
+    target: Message,
+    translator: Translator,
+    state: FSMContext,
+    *,
+    premise: str | None,
+    repository: Repository | None = None,
 ) -> None:
     await state.update_data(premise=premise)
-    if await _finish_step(target, translator, state):
+    if await _finish_step(target, translator, state, repository):
         return
     await state.set_state(NewStory.PROTAGONIST)
     await _render_protagonist(target, translator)
 
 
 async def _after_protagonist(
-    target: Message, translator: Translator, state: FSMContext, *, protagonist: str | None
+    target: Message,
+    translator: Translator,
+    state: FSMContext,
+    *,
+    protagonist: str | None,
+    repository: Repository | None = None,
 ) -> None:
     await state.update_data(protagonist=protagonist)
-    if await _finish_step(target, translator, state):
+    if await _finish_step(target, translator, state, repository):
         return
     await state.set_state(NewStory.POV)
     await _render_pov(target, translator)
@@ -258,7 +281,12 @@ def _random_values() -> dict[str, str | bool | None]:
 
 
 async def _go_confirm(
-    target: Message, translator: Translator, state: FSMContext, *, randomized: bool | None = None
+    target: Message,
+    translator: Translator,
+    state: FSMContext,
+    *,
+    randomized: bool | None = None,
+    repository: Repository | None = None,
 ) -> None:
     await state.set_state(NewStory.CONFIRM)
     data = await state.get_data()
@@ -266,10 +294,60 @@ async def _go_confirm(
     difficulty = _safe_enum(Difficulty, data.get("difficulty"), Difficulty.BALANCED)
     fate = _fate_enabled(data, difficulty)
     keyboard = _confirm_keyboard(translator, randomized=show_reroll, fate=fate)
-    await target.answer(
-        f"{translator.t('ns_confirm_title')}\n\n{_confirmation_card(translator, data)}",
-        reply_markup=keyboard,
+    setup = _seed_from_data(data)
+    if repository is not None:
+        await store_seed(repository, setup, created_at=utc_now())
+    text = f"{translator.t('ns_confirm_title')}\n\n{_confirmation_card(translator, data)}"
+    bot_username = data.get("bot_username")
+    link = (
+        seed_link(bot_username, setup) if isinstance(bot_username, str) and bot_username else None
     )
+    if link is not None:
+        text = f"{text}\n\n{translator.t('seed_link_line', link=link)}"
+    await target.answer(text, reply_markup=keyboard)
+
+
+def _seed_from_data(data: dict[str, object]) -> SeedSetup:
+    genre_value = str(data.get("genre") or all_genres()[0].value)
+    pov = _safe_enum(POV, data.get("pov"), POV.THIRD)
+    tone = _safe_enum(Tone, data.get("tone"), Tone.BALANCED)
+    difficulty = _safe_enum(Difficulty, data.get("difficulty"), Difficulty.BALANCED)
+    length = _safe_enum(SectionLength, data.get("section_length"), SectionLength.SHORT)
+    premise_raw = data.get("premise")
+    premise = (
+        clean_user_text(premise_raw, MAX_PREMISE_LENGTH) if isinstance(premise_raw, str) else None
+    )
+    protagonist_raw = data.get("protagonist")
+    protagonist = (
+        clean_user_text(protagonist_raw, MAX_PROTAGONIST_LENGTH)
+        if isinstance(protagonist_raw, str)
+        else None
+    )
+    return make_seed_setup(
+        genre=genre_value,
+        premise=premise or None,
+        protagonist=protagonist or None,
+        pov=pov,
+        tone=tone,
+        difficulty=difficulty,
+        section_length=length,
+        fate_dice=_fate_enabled(data, difficulty),
+    )
+
+
+def _seed_values(setup: SeedSetup) -> dict[str, str | bool | None]:
+    return {
+        "genre": setup.genre,
+        "premise": setup.premise,
+        "protagonist": setup.protagonist,
+        "pov": setup.pov.value,
+        "tone": setup.tone.value,
+        "difficulty": setup.difficulty.value,
+        "section_length": setup.section_length.value,
+        "fate_dice": setup.fate_dice,
+        "randomized": False,
+        "editing": False,
+    }
 
 
 def _confirm_keyboard(
@@ -387,33 +465,81 @@ async def on_cancel_command(message: Message, translator: Translator, state: FSM
 
 @router.message(Command("new"))
 async def on_new_command(
-    message: Message, user: User, translator: Translator, state: FSMContext
+    message: Message,
+    user: User,
+    translator: Translator,
+    state: FSMContext,
+    bot_username: str = "",
 ) -> None:
-    await open_new_story(message, user, translator, state)
+    await open_new_story(message, user, translator, state, bot_username=bot_username)
 
 
 @router.message(Command("random"))
-async def on_random_command(message: Message, translator: Translator, state: FSMContext) -> None:
-    await open_random_story(message, translator, state)
+async def on_random_command(
+    message: Message,
+    translator: Translator,
+    state: FSMContext,
+    repository: Repository | None = None,
+    bot_username: str = "",
+) -> None:
+    await open_random_story(
+        message, translator, state, repository=repository, bot_username=bot_username
+    )
 
 
 async def open_new_story(
-    message: Message, user: User, translator: Translator, state: FSMContext
+    message: Message,
+    user: User,
+    translator: Translator,
+    state: FSMContext,
+    *,
+    bot_username: str = "",
 ) -> None:
     await state.clear()
     await state.set_state(NewStory.GENRE)
+    await state.update_data(bot_username=bot_username)
     await _render_genre(message, translator, user.preferences.language)
 
 
-async def open_random_story(message: Message, translator: Translator, state: FSMContext) -> None:
+async def open_random_story(
+    message: Message,
+    translator: Translator,
+    state: FSMContext,
+    *,
+    repository: Repository | None = None,
+    bot_username: str = "",
+) -> None:
     await state.clear()
-    await state.update_data(_random_values())
-    await _go_confirm(message, translator, state, randomized=True)
+    await state.update_data(_random_values(), bot_username=bot_username)
+    await _go_confirm(message, translator, state, randomized=True, repository=repository)
+
+
+async def open_seed_story(
+    target: Message,
+    translator: Translator,
+    state: FSMContext,
+    repository: Repository,
+    payload: str,
+    *,
+    bot_username: str = "",
+) -> bool:
+    setup = await resolve_seed(repository, payload)
+    if setup is None:
+        await target.answer(translator.t("seed_invalid"))
+        return False
+    await state.clear()
+    await state.update_data({**_seed_values(setup), "bot_username": bot_username})
+    await _go_confirm(target, translator, state, randomized=False, repository=repository)
+    return True
 
 
 @router.callback_query(F.data.startswith("1.ns_genre."))
 async def on_genre(
-    callback: CallbackQuery, translator: Translator, user: User, state: FSMContext
+    callback: CallbackQuery,
+    translator: Translator,
+    user: User,
+    state: FSMContext,
+    repository: Repository | None = None,
 ) -> None:
     await callback.answer()
     if await state.get_state() != NewStory.GENRE:
@@ -430,20 +556,25 @@ async def on_genre(
         return
     if value == "random":
         await state.update_data(_random_values())
-        await _go_confirm(target, translator, state, randomized=True)
+        await _go_confirm(target, translator, state, randomized=True, repository=repository)
         return
     if value in {genre.value for genre in all_genres()}:
         await state.update_data(genre=value)
     else:
         await _stale(callback, translator)
         return
-    if await _finish_step(target, translator, state):
+    if await _finish_step(target, translator, state, repository):
         return
     await _go_premise(target, translator, state)
 
 
 @router.message(StateFilter(NewStory.CUSTOM_GENRE), F.text, ~F.text.startswith("/"))
-async def on_custom_genre(message: Message, translator: Translator, state: FSMContext) -> None:
+async def on_custom_genre(
+    message: Message,
+    translator: Translator,
+    state: FSMContext,
+    repository: Repository | None = None,
+) -> None:
     raw = message.text or ""
     if has_control_characters(raw):
         await message.answer(translator.t("ns_invalid_text"))
@@ -458,7 +589,7 @@ async def on_custom_genre(message: Message, translator: Translator, state: FSMCo
         await message.answer(translator.t("ns_invalid_text"))
         return
     await state.update_data(genre=cleaned)
-    if await _finish_step(message, translator, state):
+    if await _finish_step(message, translator, state, repository):
         return
     await _go_premise(message, translator, state)
 
@@ -469,7 +600,12 @@ async def on_custom_genre_other(message: Message, translator: Translator) -> Non
 
 
 @router.message(StateFilter(NewStory.PREMISE), F.text, ~F.text.startswith("/"))
-async def on_premise(message: Message, translator: Translator, state: FSMContext) -> None:
+async def on_premise(
+    message: Message,
+    translator: Translator,
+    state: FSMContext,
+    repository: Repository | None = None,
+) -> None:
     raw = message.text or ""
     if has_control_characters(raw):
         await message.answer(translator.t("ns_invalid_text"))
@@ -478,7 +614,7 @@ async def on_premise(message: Message, translator: Translator, state: FSMContext
         await message.answer(translator.t("ns_premise_too_long", limit=MAX_PREMISE_LENGTH))
         return
     premise = clean_user_text(raw, MAX_PREMISE_LENGTH)
-    await _after_premise(message, translator, state, premise=premise or None)
+    await _after_premise(message, translator, state, premise=premise or None, repository=repository)
 
 
 @router.message(StateFilter(NewStory.PREMISE), ~F.text.startswith("/"))
@@ -488,7 +624,10 @@ async def on_premise_other(message: Message, translator: Translator) -> None:
 
 @router.callback_query(F.data == encode("ns_skip"))
 async def on_premise_skip(
-    callback: CallbackQuery, translator: Translator, state: FSMContext
+    callback: CallbackQuery,
+    translator: Translator,
+    state: FSMContext,
+    repository: Repository | None = None,
 ) -> None:
     await callback.answer()
     if await state.get_state() != NewStory.PREMISE:
@@ -497,11 +636,16 @@ async def on_premise_skip(
     target = _message_of(callback)
     if target is None:
         return
-    await _after_premise(target, translator, state, premise=None)
+    await _after_premise(target, translator, state, premise=None, repository=repository)
 
 
 @router.message(StateFilter(NewStory.PROTAGONIST), F.text, ~F.text.startswith("/"))
-async def on_protagonist(message: Message, translator: Translator, state: FSMContext) -> None:
+async def on_protagonist(
+    message: Message,
+    translator: Translator,
+    state: FSMContext,
+    repository: Repository | None = None,
+) -> None:
     raw = message.text or ""
     if has_control_characters(raw):
         await message.answer(translator.t("ns_invalid_text"))
@@ -510,7 +654,9 @@ async def on_protagonist(message: Message, translator: Translator, state: FSMCon
         await message.answer(translator.t("ns_protagonist_too_long", limit=MAX_PROTAGONIST_LENGTH))
         return
     protagonist = clean_user_text(raw, MAX_PROTAGONIST_LENGTH)
-    await _after_protagonist(message, translator, state, protagonist=protagonist or None)
+    await _after_protagonist(
+        message, translator, state, protagonist=protagonist or None, repository=repository
+    )
 
 
 @router.message(StateFilter(NewStory.PROTAGONIST), ~F.text.startswith("/"))
@@ -520,7 +666,10 @@ async def on_protagonist_other(message: Message, translator: Translator) -> None
 
 @router.callback_query(F.data == encode("ns_skip_protagonist"))
 async def on_protagonist_skip(
-    callback: CallbackQuery, translator: Translator, state: FSMContext
+    callback: CallbackQuery,
+    translator: Translator,
+    state: FSMContext,
+    repository: Repository | None = None,
 ) -> None:
     await callback.answer()
     if await state.get_state() != NewStory.PROTAGONIST:
@@ -529,11 +678,16 @@ async def on_protagonist_skip(
     target = _message_of(callback)
     if target is None:
         return
-    await _after_protagonist(target, translator, state, protagonist=None)
+    await _after_protagonist(target, translator, state, protagonist=None, repository=repository)
 
 
 @router.callback_query(F.data.startswith("1.ns_pov."))
-async def on_pov(callback: CallbackQuery, translator: Translator, state: FSMContext) -> None:
+async def on_pov(
+    callback: CallbackQuery,
+    translator: Translator,
+    state: FSMContext,
+    repository: Repository | None = None,
+) -> None:
     await callback.answer()
     if await state.get_state() != NewStory.POV:
         await _stale(callback, translator)
@@ -546,14 +700,19 @@ async def on_pov(callback: CallbackQuery, translator: Translator, state: FSMCont
     target = _message_of(callback)
     if target is None:
         return
-    if await _finish_step(target, translator, state):
+    if await _finish_step(target, translator, state, repository):
         return
     await state.set_state(NewStory.TONE)
     await _render_tone(target, translator)
 
 
 @router.callback_query(F.data.startswith("1.ns_tone."))
-async def on_tone(callback: CallbackQuery, translator: Translator, state: FSMContext) -> None:
+async def on_tone(
+    callback: CallbackQuery,
+    translator: Translator,
+    state: FSMContext,
+    repository: Repository | None = None,
+) -> None:
     await callback.answer()
     if await state.get_state() != NewStory.TONE:
         await _stale(callback, translator)
@@ -566,14 +725,19 @@ async def on_tone(callback: CallbackQuery, translator: Translator, state: FSMCon
     target = _message_of(callback)
     if target is None:
         return
-    if await _finish_step(target, translator, state):
+    if await _finish_step(target, translator, state, repository):
         return
     await state.set_state(NewStory.DIFFICULTY)
     await _render_difficulty(target, translator)
 
 
 @router.callback_query(F.data.startswith("1.ns_difficulty."))
-async def on_difficulty(callback: CallbackQuery, translator: Translator, state: FSMContext) -> None:
+async def on_difficulty(
+    callback: CallbackQuery,
+    translator: Translator,
+    state: FSMContext,
+    repository: Repository | None = None,
+) -> None:
     await callback.answer()
     if await state.get_state() != NewStory.DIFFICULTY:
         await _stale(callback, translator)
@@ -586,14 +750,19 @@ async def on_difficulty(callback: CallbackQuery, translator: Translator, state: 
     target = _message_of(callback)
     if target is None:
         return
-    if await _finish_step(target, translator, state):
+    if await _finish_step(target, translator, state, repository):
         return
     await state.set_state(NewStory.SECTION_LENGTH)
     await _render_length(target, translator)
 
 
 @router.callback_query(F.data.startswith("1.ns_length."))
-async def on_length(callback: CallbackQuery, translator: Translator, state: FSMContext) -> None:
+async def on_length(
+    callback: CallbackQuery,
+    translator: Translator,
+    state: FSMContext,
+    repository: Repository | None = None,
+) -> None:
     await callback.answer()
     if await state.get_state() != NewStory.SECTION_LENGTH:
         await _stale(callback, translator)
@@ -606,9 +775,9 @@ async def on_length(callback: CallbackQuery, translator: Translator, state: FSMC
     target = _message_of(callback)
     if target is None:
         return
-    if await _finish_step(target, translator, state):
+    if await _finish_step(target, translator, state, repository):
         return
-    await _go_confirm(target, translator, state)
+    await _go_confirm(target, translator, state, repository=repository)
 
 
 @router.callback_query(F.data.startswith("1.ns_edit."))
@@ -651,7 +820,10 @@ async def on_edit(callback: CallbackQuery, translator: Translator, state: FSMCon
 
 @router.callback_query(F.data == encode("ns_fate"))
 async def on_fate_toggle(
-    callback: CallbackQuery, translator: Translator, state: FSMContext
+    callback: CallbackQuery,
+    translator: Translator,
+    state: FSMContext,
+    repository: Repository | None = None,
 ) -> None:
     await callback.answer()
     if await state.get_state() != NewStory.CONFIRM:
@@ -663,11 +835,16 @@ async def on_fate_toggle(
     data = await state.get_data()
     difficulty = _safe_enum(Difficulty, data.get("difficulty"), Difficulty.BALANCED)
     await state.update_data(fate_dice=not _fate_enabled(data, difficulty))
-    await _go_confirm(target, translator, state)
+    await _go_confirm(target, translator, state, repository=repository)
 
 
 @router.callback_query(F.data == encode("ns_reroll"))
-async def on_reroll(callback: CallbackQuery, translator: Translator, state: FSMContext) -> None:
+async def on_reroll(
+    callback: CallbackQuery,
+    translator: Translator,
+    state: FSMContext,
+    repository: Repository | None = None,
+) -> None:
     await callback.answer()
     if await state.get_state() != NewStory.CONFIRM:
         await _stale(callback, translator)
@@ -676,7 +853,7 @@ async def on_reroll(callback: CallbackQuery, translator: Translator, state: FSMC
     if target is None:
         return
     await state.update_data(_random_values())
-    await _go_confirm(target, translator, state, randomized=True)
+    await _go_confirm(target, translator, state, randomized=True, repository=repository)
 
 
 @router.callback_query(F.data == encode("ns_confirm"))
@@ -705,6 +882,9 @@ async def on_confirm(
 
     data = await state.get_data()
     setup = _setup_from(user, data)
+    await store_seed(repository, _seed_from_data(data), created_at=utc_now())
+    stored_bot_username = data.get("bot_username")
+    bot_username = stored_bot_username if isinstance(stored_bot_username, str) else ""
     await state.clear()
     await answer_in_mode(target, translator, session, ChatMode.PLAYING, translator.t("ns_writing"))
 
@@ -718,6 +898,7 @@ async def on_confirm(
         config=play_config,
         preferred=user.preferences.preferred,
         stream_mode=user.preferences.stream_mode,
+        bot_username=bot_username,
     )
     if result is not None and result.persisted:
         await notify_story_achievements(target, translator, repository, setup.user_id, result.story)
@@ -734,7 +915,12 @@ async def on_cancel(callback: CallbackQuery, translator: Translator, state: FSMC
 
 
 @router.callback_query(F.data == encode("ns_back"))
-async def on_back(callback: CallbackQuery, translator: Translator, state: FSMContext) -> None:
+async def on_back(
+    callback: CallbackQuery,
+    translator: Translator,
+    state: FSMContext,
+    repository: Repository | None = None,
+) -> None:
     await callback.answer()
     current = await state.get_state()
     target = _message_of(callback)
@@ -744,7 +930,7 @@ async def on_back(callback: CallbackQuery, translator: Translator, state: FSMCon
     data = await state.get_data()
     if data.get("editing"):
         await state.update_data(editing=False)
-        await _go_confirm(target, translator, state)
+        await _go_confirm(target, translator, state, repository=repository)
         return
     language = translator.language
     if current in {NewStory.CUSTOM_GENRE, NewStory.PREMISE}:

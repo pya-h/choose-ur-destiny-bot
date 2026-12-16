@@ -44,6 +44,7 @@ from destinies.story.models import (
     Turn,
     TurnKind,
 )
+from destinies.story.seeds import SeedSetup, store_seed
 from destinies.story.state import (
     empty_state,
     has_state,
@@ -200,6 +201,7 @@ class StoryEngine:
             ),
             create=True,
         )
+        await store_seed(self._repository, SeedSetup.from_story(state), created_at=state.created_at)
         saved = await self._repository.recent_turns(state.id, 1)
         return self._result(
             state,
@@ -285,6 +287,8 @@ class StoryEngine:
             ),
             create=False,
         )
+        if status.is_finished:
+            await store_seed(self._repository, SeedSetup.from_story(state), created_at=now)
         saved = await self._repository.recent_turns(state.id, 1)
         return self._result(
             state,
@@ -363,6 +367,7 @@ class StoryEngine:
         now = self._clock()
         state = replace(story, status=StoryStatus.ABANDONED, updated_at=now, ended_at=now)
         await self._repository.commit_story(state, (), create=False)
+        await store_seed(self._repository, SeedSetup.from_story(state), created_at=state.updated_at)
         return state
 
     async def recap(self, story: Story) -> tuple[str, tuple[str, ...]]:

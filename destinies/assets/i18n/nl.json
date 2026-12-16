@@ -248,5 +248,7 @@
   "codex_health": "Gezondheid",
   "codex_location": "Locatie",
   "codex_inventory": "Inventaris",
-  "codex_companions": "Metgezellen"
+  "codex_companions": "Metgezellen",
+  "seed_link_line": "🔗 Deel deze opzet: {link}",
+  "seed_invalid": "Deze verhaalzaadlink is ongeldig of verlopen."
 }

@@ -20,7 +20,13 @@ _TITLE_KEYS = {
 }
 
 
-def render_ending(translator: Translator, story: Story, reason: str | None = None) -> str:
+def render_ending(
+    translator: Translator,
+    story: Story,
+    reason: str | None = None,
+    *,
+    seed_link: str | None = None,
+) -> str:
     title_key = _TITLE_KEYS.get(story.status, "end_title")
     lines = [
         translator.t(title_key, title=story.title),
@@ -35,6 +41,8 @@ def render_ending(translator: Translator, story: Story, reason: str | None = Non
         lines.append(translator.t("end_synopsis", synopsis=story.synopsis))
     if reason:
         lines.append(translator.t("end_reason", reason=reason))
+    if seed_link:
+        lines.append(translator.t("seed_link_line", link=seed_link))
     return "\n\n".join(lines)
 
 

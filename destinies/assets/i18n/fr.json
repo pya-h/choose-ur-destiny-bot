@@ -248,5 +248,7 @@
   "codex_health": "Santé",
   "codex_location": "Lieu",
   "codex_inventory": "Inventaire",
-  "codex_companions": "Compagnons"
+  "codex_companions": "Compagnons",
+  "seed_link_line": "🔗 Partager cette configuration : {link}",
+  "seed_invalid": "Cette graine d'histoire est invalide ou expirée."
 }

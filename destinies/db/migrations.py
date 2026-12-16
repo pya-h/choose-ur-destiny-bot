@@ -158,6 +158,16 @@ _SCHEMA_V8: tuple[str, ...] = (
     "ALTER TABLE stories ADD COLUMN state_json TEXT NOT NULL DEFAULT '{}'",
 )
 
+_SCHEMA_V9: tuple[str, ...] = (
+    """
+    CREATE TABLE seed_codes (
+      code       TEXT PRIMARY KEY,
+      setup_json TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    )
+    """,
+)
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(version=1, statements=_SCHEMA_V1),
     Migration(version=2, statements=_SCHEMA_V2),
@@ -167,6 +177,7 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(version=6, statements=_SCHEMA_V6),
     Migration(version=7, statements=_SCHEMA_V7),
     Migration(version=8, statements=_SCHEMA_V8),
+    Migration(version=9, statements=_SCHEMA_V9),
 )
 
 

@@ -144,6 +144,7 @@ class Settings(BaseSettings):
     )
 
     telegram_bot_token: SecretStr | None = None
+    telegram_bot_username: str | None = None
 
     llm_providers: Annotated[list[ProviderName], NoDecode] = Field(
         default_factory=lambda: list(ProviderName)
@@ -242,7 +243,7 @@ class Settings(BaseSettings):
             return None
         return value
 
-    @field_validator("cloudflare_account_id", mode="before")
+    @field_validator("cloudflare_account_id", "telegram_bot_username", mode="before")
     @classmethod
     def _blank_text_to_none(cls, value: object) -> object:
         if isinstance(value, str) and not value.strip():

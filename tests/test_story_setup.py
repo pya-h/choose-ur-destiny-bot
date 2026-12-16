@@ -136,6 +136,7 @@ async def test_full_flow_collects_choices_into_a_setup(repository: Repository) -
     assert setup.tone is Tone.DARK
     assert setup.difficulty is Difficulty.BRUTAL
     assert setup.section_length is SectionLength.LONG
+    assert setup.fate_dice is True
     assert setup.language is Language.EN
     assert setup.user_id == 1
 
@@ -266,6 +267,51 @@ async def test_reroll_replaces_the_whole_random_setup(monkeypatch: pytest.Monkey
     assert data["section_length"] == SectionLength.BALANCED.value
     assert data["randomized"] is True
     assert encode("ns_reroll") in _button_callbacks(sent[-1])
+
+
+async def test_fate_toggle_flips_the_setup_and_shows_in_the_confirm_card() -> None:
+    state = _state()
+    await state.set_state(NewStory.CONFIRM)
+    await state.update_data(
+        genre=FIRST_GENRE,
+        premise="A storm finds us.",
+        protagonist="Mara",
+        pov=POV.FIRST.value,
+        tone=Tone.DARK.value,
+        difficulty=Difficulty.BRUTAL.value,
+        section_length=SectionLength.LONG.value,
+        randomized=False,
+    )
+    message, sent = make_message()
+    callback, _ = make_callback(encode("ns_fate"), message=message)
+
+    await story_setup_router.on_fate_toggle(callback, TRANSLATOR, state)
+
+    data = await state.get_data()
+    assert data["fate_dice"] is False
+    assert await state.get_state() == NewStory.CONFIRM
+    assert encode("ns_fate") in _button_callbacks(sent[-1])
+    assert TRANSLATOR.t("ns_fate_off") in str(sent[-1]["text"])
+    setup = _setup_from(_user(), data)
+    assert setup.fate_dice is False
+
+    again_callback, _ = make_callback(encode("ns_fate"), message=message)
+    await story_setup_router.on_fate_toggle(again_callback, TRANSLATOR, state)
+    assert (await state.get_data())["fate_dice"] is True
+
+
+async def test_balanced_defaults_fate_off_and_can_be_toggled_on() -> None:
+    user = _user()
+    state = _state()
+    await state.set_state(NewStory.DIFFICULTY)
+    message, _ = make_message()
+    callback, _ = make_callback(encode("ns_difficulty", Difficulty.BALANCED.value), message=message)
+
+    await on_difficulty(callback, TRANSLATOR, state)
+
+    data = await state.get_data()
+    assert data["fate_dice"] is False
+    assert _setup_from(user, data).fate_dice is False
 
 
 async def test_custom_genre_and_premise_are_sanitized(repository: Repository) -> None:

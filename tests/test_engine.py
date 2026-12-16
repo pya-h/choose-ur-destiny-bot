@@ -1,5 +1,6 @@
 import json
-from collections.abc import AsyncGenerator, Iterator
+from collections.abc import AsyncGenerator, Callable, Iterator
+from dataclasses import replace
 from datetime import UTC, datetime
 
 import pytest
@@ -98,7 +99,9 @@ def _setup() -> StorySetup:
     )
 
 
-def _engine(repository: Repository, *texts: str | Exception) -> tuple[StoryEngine, ScriptedClient]:
+def _engine(
+    repository: Repository, *texts: str | Exception, roll_fate: Callable[[], int] | None = None
+) -> tuple[StoryEngine, ScriptedClient]:
     registry, _ = fake_setup()
     client = ScriptedClient(*texts)
     router = LlmRouter(
@@ -115,6 +118,7 @@ def _engine(repository: Repository, *texts: str | Exception) -> tuple[StoryEngin
         clock=lambda: NOW,
         new_id=lambda: "story-1",
         new_cover_seed=lambda: 42,
+        roll_fate=roll_fate,
     )
     return engine, client
 
@@ -535,6 +539,77 @@ async def test_retry_is_refused_on_the_opening_and_finished_stories(
         pass
     else:
         raise AssertionError("finished retry should be refused")
+
+
+async def test_fate_dice_roll_is_prompted_and_stored_in_meta(repository: Repository) -> None:
+    rolls = iter([4])
+    engine, client = _engine(
+        repository,
+        _section("Rain fell."),
+        _section("The door stuck.", synopsis="blocked"),
+        roll_fate=lambda: next(rolls),
+    )
+    setup = replace(_setup(), difficulty=Difficulty.BALANCED, fate_dice=True)
+    opening = await engine.start_story(setup)
+    assert opening.story.fate_dice is True
+
+    result = await engine.take_action(opening.story, "I push the door.")
+
+    assert result.persisted is True
+    assert result.meta.fate == 4
+    prompt = client.calls[-1].messages[-1].content
+    assert '"fate roll: 4/20, the action should meet resistance"' in prompt
+    turns = await repository.recent_turns("story-1", 10)
+    narrator = turns[-1]
+    assert narrator.meta_json is not None
+    stored_meta = json.loads(narrator.meta_json)
+    assert stored_meta["fate"] == 4
+    stored = await repository.get_story(1, "story-1")
+    assert stored is not None
+    assert stored.fate_dice is True
+
+
+async def test_fate_dice_rolls_again_on_retry(repository: Repository) -> None:
+    rolls = iter([3, 17])
+    engine, _ = _engine(
+        repository,
+        _section("Rain fell."),
+        _section("First try."),
+        _section("Second try."),
+        roll_fate=lambda: next(rolls),
+    )
+    setup = replace(_setup(), fate_dice=True)
+    opening = await engine.start_story(setup)
+    first = await engine.take_action(opening.story, "I push the door.")
+
+    retried = await engine.retry(first.story)
+
+    assert first.meta.fate == 3
+    assert retried.meta.fate == 17
+    turns = await repository.recent_turns("story-1", 10)
+    last_meta = json.loads(turns[-1].meta_json or "{}")
+    assert last_meta["fate"] == 17
+
+
+async def test_fate_dice_is_ignored_for_gentle_stories(repository: Repository) -> None:
+    def unexpected_roll() -> int:
+        raise AssertionError("gentle stories must not roll fate")
+
+    engine, client = _engine(
+        repository,
+        _section("Rain fell."),
+        _section("The door opened."),
+        roll_fate=unexpected_roll,
+    )
+    setup = replace(_setup(), difficulty=Difficulty.GENTLE, fate_dice=True)
+    opening = await engine.start_story(setup)
+    assert opening.story.fate_dice is False
+
+    result = await engine.take_action(opening.story, "I push the door.")
+
+    assert result.persisted is True
+    assert result.meta.fate is None
+    assert "fate roll" not in client.calls[-1].messages[-1].content.lower()
 
 
 async def test_suggest_returns_up_to_three_in_world_actions(repository: Repository) -> None:

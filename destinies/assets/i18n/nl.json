@@ -59,7 +59,7 @@
   "length_balanced": "Gebalanceerd (220-350)",
   "length_long": "Lang (350-500)",
   "ns_confirm_title": "Klaar om te beginnen?",
-  "ns_confirm_card": "Genre: {genre}\nPremisse: {premise}\nHeld: {protagonist}\nPerspectief: {pov}\nToon: {tone}\nMoeilijkheid: {difficulty}\nLengte: {length}",
+  "ns_confirm_card": "Genre: {genre}\nPremisse: {premise}\nHeld: {protagonist}\nPerspectief: {pov}\nToon: {tone}\nMoeilijkheid: {difficulty}\nLengte: {length}\nLotdobbelstenen: {fate}",
   "ns_premise_none": "(verzin iets)",
   "ns_btn_confirm": "Verhaal starten",
   "ns_btn_cancel": "Annuleren",
@@ -239,5 +239,9 @@
   "ns_edit_difficulty": "Moeilijkheid",
   "ns_edit_section_length": "Lengte",
   "btn_retry": "Opnieuw",
-  "retry_unavailable": "Er is geen eerdere sectie om opnieuw te maken. De opening kan niet opnieuw."
+  "retry_unavailable": "Er is geen eerdere sectie om opnieuw te maken. De opening kan niet opnieuw.",
+  "fate_line": "🎲 Lot: {roll}",
+  "ns_btn_fate": "Lotdobbelstenen",
+  "ns_fate_on": "Aan",
+  "ns_fate_off": "Uit"
 }

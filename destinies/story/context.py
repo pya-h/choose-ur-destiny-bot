@@ -31,13 +31,15 @@ class ContextPlanner:
             max_tokens=self.output_tokens,
         )
 
-    def turn(self, story: Story, turns: Sequence[Turn], action: str) -> ChatRequest:
-        base = build_turn_messages(story, (), action)
+    def turn(
+        self, story: Story, turns: Sequence[Turn], action: str, *, fate_roll: int | None = None
+    ) -> ChatRequest:
+        base = build_turn_messages(story, (), action, fate_roll=fate_roll)
         fixed = sum(estimate_tokens(message.content) for message in base)
         available = max(0, self.context_tokens - self.output_tokens - fixed)
         selected = select_turns(turns, self.context_turns, available)
         return ChatRequest(
-            messages=build_turn_messages(story, selected, action),
+            messages=build_turn_messages(story, selected, action, fate_roll=fate_roll),
             max_tokens=self.output_tokens,
         )
 

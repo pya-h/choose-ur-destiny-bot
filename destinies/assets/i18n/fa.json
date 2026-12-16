@@ -59,7 +59,7 @@
   "length_balanced": "متوازن (۲۲۰ تا ۳۵۰)",
   "length_long": "بلند (۳۵۰ تا ۵۰۰)",
   "ns_confirm_title": "آماده‌ایم؟",
-  "ns_confirm_card": "ژانر: {genre}\nمقدمه: {premise}\nقهرمان: {protagonist}\nدید: {pov}\nلحن: {tone}\nدشواری: {difficulty}\nطول: {length}",
+  "ns_confirm_card": "ژانر: {genre}\nمقدمه: {premise}\nقهرمان: {protagonist}\nدید: {pov}\nلحن: {tone}\nدشواری: {difficulty}\nطول: {length}\nتاس سرنوشت: {fate}",
   "ns_premise_none": "(بسازد)",
   "ns_btn_confirm": "شروع داستان",
   "ns_btn_cancel": "انصراف",
@@ -239,5 +239,9 @@
   "ns_edit_difficulty": "دشواری",
   "ns_edit_section_length": "طول",
   "btn_retry": "تلاش دوباره",
-  "retry_unavailable": "بخش قبلی برای تولید دوباره وجود ندارد. شروع داستان را نمی‌توان دوباره ساخت."
+  "retry_unavailable": "بخش قبلی برای تولید دوباره وجود ندارد. شروع داستان را نمی‌توان دوباره ساخت.",
+  "fate_line": "🎲 سرنوشت: {roll}",
+  "ns_btn_fate": "تاس سرنوشت",
+  "ns_fate_on": "روشن",
+  "ns_fate_off": "خاموش"
 }

@@ -33,15 +33,18 @@ class RandomSetup:
     tone: Tone
     difficulty: Difficulty
     section_length: SectionLength
+    fate_dice: bool = False
 
 
 def random_setup(rng: random.Random) -> RandomSetup:
     """Pick a complete story setup; the rng is injected so tests stay deterministic."""
+    difficulty = rng.choice(list(Difficulty))
     return RandomSetup(
         genre=rng.choice(all_genres()).value,
         premise=rng.choice(RANDOM_PREMISES),
         pov=rng.choice(list(POV)),
         tone=rng.choice(list(Tone)),
-        difficulty=rng.choice(list(Difficulty)),
+        difficulty=difficulty,
         section_length=rng.choice(list(SectionLength)),
+        fate_dice=difficulty is Difficulty.BRUTAL,
     )

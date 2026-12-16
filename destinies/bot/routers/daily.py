@@ -15,7 +15,7 @@ from destinies.db.repository import Repository
 from destinies.story.daily import daily_challenge
 from destinies.story.engine import StoryEngine
 from destinies.story.genres import genre_label
-from destinies.story.models import StorySetup, User
+from destinies.story.models import Difficulty, StorySetup, User
 from destinies.timeutil import utc_date, utc_now
 
 router = Router(name="daily")
@@ -68,6 +68,7 @@ async def cmd_daily(
         tone=user.preferences.tone,
         difficulty=user.preferences.difficulty,
         section_length=user.preferences.section_length,
+        fate_dice=user.preferences.difficulty is Difficulty.BRUTAL,
     )
 
     result = await run_opening(

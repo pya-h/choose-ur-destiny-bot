@@ -59,7 +59,7 @@
   "length_balanced": "Équilibrée (220-350)",
   "length_long": "Longue (350-500)",
   "ns_confirm_title": "Prêt à commencer ?",
-  "ns_confirm_card": "Genre : {genre}\nPrémisse : {premise}\nHéros : {protagonist}\nPOV : {pov}\nTon : {tone}\nDifficulté : {difficulty}\nLongueur : {length}",
+  "ns_confirm_card": "Genre : {genre}\nPrémisse : {premise}\nHéros : {protagonist}\nPOV : {pov}\nTon : {tone}\nDifficulté : {difficulty}\nLongueur : {length}\nDés du destin : {fate}",
   "ns_premise_none": "(inventer une)",
   "ns_btn_confirm": "Commencer",
   "ns_btn_cancel": "Annuler",
@@ -239,5 +239,9 @@
   "ns_edit_difficulty": "Difficulté",
   "ns_edit_section_length": "Longueur",
   "btn_retry": "Réessayer",
-  "retry_unavailable": "Il n'y a pas de section précédente à régénérer. L'ouverture ne peut pas être régénérée."
+  "retry_unavailable": "Il n'y a pas de section précédente à régénérer. L'ouverture ne peut pas être régénérée.",
+  "fate_line": "🎲 Destin : {roll}",
+  "ns_btn_fate": "Dés du destin",
+  "ns_fate_on": "Activé",
+  "ns_fate_off": "Désactivé"
 }

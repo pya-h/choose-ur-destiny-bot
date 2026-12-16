@@ -178,6 +178,7 @@ class StorySetup:
     tone: Tone
     difficulty: Difficulty
     section_length: SectionLength
+    fate_dice: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -202,6 +203,7 @@ class Story:
     created_at: datetime
     updated_at: datetime
     ended_at: datetime | None
+    fate_dice: bool = False
 
 
 @dataclass(frozen=True, slots=True)

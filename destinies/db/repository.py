@@ -34,7 +34,7 @@ from destinies.timeutil import to_iso, utc_date
 _STORY_COLUMNS = (
     "id, user_id, title, genre, seed, protagonist, language, pov, tone, difficulty, "
     "section_length, status, synopsis, codex_json, cover_seed, turn_count, word_count, "
-    "created_at, updated_at, ended_at"
+    "created_at, updated_at, ended_at, fate_dice"
 )
 _TURN_COLUMNS = "id, story_id, seq, kind, text, meta_json, created_at"
 _USER_COLUMNS = (
@@ -46,7 +46,7 @@ _USER_COLUMNS = (
 _STORY_VALUES = (
     ":id, :user_id, :title, :genre, :seed, :protagonist, :language, :pov, :tone, "
     ":difficulty, :section_length, :status, :synopsis, :codex_json, :cover_seed, "
-    ":turn_count, :word_count, :created_at, :updated_at, :ended_at"
+    ":turn_count, :word_count, :created_at, :updated_at, :ended_at, :fate_dice"
 )
 _STORY_UPDATE_COLUMNS = (
     "title",
@@ -66,6 +66,7 @@ _STORY_UPDATE_COLUMNS = (
     "word_count",
     "updated_at",
     "ended_at",
+    "fate_dice",
 )
 _STORY_UPDATE_SQL = (
     "UPDATE stories SET "
@@ -612,6 +613,7 @@ def _story_parameters(story: Story) -> dict[str, object]:
         "created_at": to_iso(story.created_at),
         "updated_at": to_iso(story.updated_at),
         "ended_at": None if story.ended_at is None else to_iso(story.ended_at),
+        "fate_dice": int(story.fate_dice),
     }
 
 
@@ -696,6 +698,7 @@ def _story_from_row(row: sqlite3.Row) -> Story:
         created_at=rows.timestamp(row, "created_at"),
         updated_at=rows.timestamp(row, "updated_at"),
         ended_at=rows.optional_timestamp(row, "ended_at"),
+        fate_dice=rows.integer(row, "fate_dice") == 1,
     )
 
 

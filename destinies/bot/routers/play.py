@@ -258,6 +258,14 @@ async def _deliver(
                         translator.t("fallback_from", model=str(result.fallback_from)),
                     )
                 )
+            if (
+                result.persisted
+                and result.error is None
+                and result.meta.status is not MetaStatus.INVALID
+                and result.meta.fate is not None
+            ):
+                fate_line = translator.t("fate_line", roll=result.meta.fate)
+                footer = f"{footer}\n{fate_line}" if footer else fate_line
         except asyncio.CancelledError:
             footer = translator.t("stopped_footer")
             raise

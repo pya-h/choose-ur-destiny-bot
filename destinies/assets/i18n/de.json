@@ -59,7 +59,7 @@
   "length_balanced": "Ausgewogen (220-350)",
   "length_long": "Lang (350-500)",
   "ns_confirm_title": "Bereit zum Start?",
-  "ns_confirm_card": "Genre: {genre}\nVorgabe: {premise}\nHeld: {protagonist}\nPerspektive: {pov}\nTon: {tone}\nSchwierigkeit: {difficulty}\nLänge: {length}",
+  "ns_confirm_card": "Genre: {genre}\nVorgabe: {premise}\nHeld: {protagonist}\nPerspektive: {pov}\nTon: {tone}\nSchwierigkeit: {difficulty}\nLänge: {length}\nSchicksalswürfel: {fate}",
   "ns_premise_none": "(etwas erfinden)",
   "ns_btn_confirm": "Geschichte beginnen",
   "ns_btn_cancel": "Abbrechen",
@@ -239,5 +239,9 @@
   "ns_edit_difficulty": "Schwierigkeit",
   "ns_edit_section_length": "Länge",
   "btn_retry": "Erneut versuchen",
-  "retry_unavailable": "Es gibt keinen früheren Abschnitt zum Wiederholen. Der Anfang kann nicht wiederholt werden."
+  "retry_unavailable": "Es gibt keinen früheren Abschnitt zum Wiederholen. Der Anfang kann nicht wiederholt werden.",
+  "fate_line": "🎲 Schicksal: {roll}",
+  "ns_btn_fate": "Schicksalswürfel",
+  "ns_fate_on": "An",
+  "ns_fate_off": "Aus"
 }

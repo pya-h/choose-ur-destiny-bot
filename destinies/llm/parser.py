@@ -38,6 +38,7 @@ class DestinyMeta(BaseModel):
     chapter: str | None = None
     title: str | None = None
     reason: str | None = None
+    fate: int | None = None
 
     @field_validator("facts")
     @classmethod
@@ -64,6 +65,13 @@ class DestinyMeta(BaseModel):
     @classmethod
     def _cap_reason(cls, value: str | None) -> str | None:
         return None if value is None or not value.strip() else value[:_MAX_REASON_LENGTH]
+
+    @field_validator("fate", mode="before")
+    @classmethod
+    def _valid_fate(cls, value: object) -> int | None:
+        if isinstance(value, bool) or not isinstance(value, int):
+            return None
+        return value if 1 <= value <= 20 else None
 
 
 @dataclass(frozen=True, slots=True)

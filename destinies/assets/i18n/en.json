@@ -59,7 +59,7 @@
   "length_balanced": "Balanced (220-350)",
   "length_long": "Long (350-500)",
   "ns_confirm_title": "Ready to begin?",
-  "ns_confirm_card": "Genre: {genre}\nPremise: {premise}\nHero: {protagonist}\nPOV: {pov}\nTone: {tone}\nDifficulty: {difficulty}\nLength: {length}",
+  "ns_confirm_card": "Genre: {genre}\nPremise: {premise}\nHero: {protagonist}\nPOV: {pov}\nTone: {tone}\nDifficulty: {difficulty}\nLength: {length}\nFate dice: {fate}",
   "ns_premise_none": "(invent one)",
   "ns_btn_confirm": "Begin story",
   "ns_btn_cancel": "Cancel",
@@ -239,5 +239,9 @@
   "ns_edit_difficulty": "Difficulty",
   "ns_edit_section_length": "Length",
   "btn_retry": "Retry",
-  "retry_unavailable": "There is no earlier section to retry. The opening can't be retried."
+  "retry_unavailable": "There is no earlier section to retry. The opening can't be retried.",
+  "fate_line": "🎲 Fate: {roll}",
+  "ns_btn_fate": "Fate dice",
+  "ns_fate_on": "On",
+  "ns_fate_off": "Off"
 }

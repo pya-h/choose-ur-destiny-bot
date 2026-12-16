@@ -36,6 +36,7 @@ from destinies.story.context import (
 from destinies.story.genres import genre_label
 from destinies.story.models import (
     MAX_CODEX_FACTS,
+    Difficulty,
     ProviderModel,
     Story,
     StorySetup,
@@ -114,6 +115,7 @@ class StoryEngine:
         clock: Callable[[], datetime] = utc_now,
         new_id: Callable[[], str] | None = None,
         new_cover_seed: Callable[[], int] | None = None,
+        roll_fate: Callable[[], int] | None = None,
     ) -> None:
         self._repository = repository
         self._router = router
@@ -121,6 +123,7 @@ class StoryEngine:
         self._clock = clock
         self._new_id = new_id or (lambda: secrets.token_hex(8))
         self._new_cover_seed = new_cover_seed or (lambda: secrets.randbelow(2**31))
+        self._roll_fate = roll_fate or _roll_d20
 
     async def start_story(
         self,
@@ -189,7 +192,8 @@ class StoryEngine:
             return self._result(story, generation, persisted=False)
 
         turns = await self._repository.recent_turns(story.id, self._config.context_turns * 2)
-        request = self._planner(story).turn(story, turns, action)
+        fate_roll = self._roll_for(story)
+        request = self._planner(story).turn(story, turns, action, fate_roll=fate_roll)
         generation = await self._generate(request, on_event, preferred)
 
         if generation.error is not None:
@@ -204,6 +208,13 @@ class StoryEngine:
             return self._result(story, generation, persisted=False)
 
         meta = generation.section.meta
+        effective_meta = meta.model_copy(update={"fate": fate_roll})
+        effective_generation = replace(
+            generation,
+            section=ParsedSection(
+                generation.section.prose, effective_meta, generation.section.had_marker
+            ),
+        )
         now = self._clock()
         status = {
             MetaStatus.ENDED: StoryStatus.ENDED,
@@ -221,7 +232,7 @@ class StoryEngine:
             updated_at=now,
             ended_at=now if status.is_finished else None,
         )
-        checkpoint_meta = meta.model_copy(update={"synopsis": effective_synopsis})
+        checkpoint_meta = effective_meta.model_copy(update={"synopsis": effective_synopsis})
         await self._repository.commit_story(
             state,
             (
@@ -233,7 +244,9 @@ class StoryEngine:
             create=False,
         )
         saved = await self._repository.recent_turns(state.id, 1)
-        return self._result(state, generation, persisted=True, turn=saved[0] if saved else None)
+        return self._result(
+            state, effective_generation, persisted=True, turn=saved[0] if saved else None
+        )
 
     async def undo(self, story: Story) -> Story:
         if story.status.is_finished:
@@ -390,7 +403,17 @@ class StoryEngine:
             created_at=now,
             updated_at=now,
             ended_at=None,
+            fate_dice=setup.fate_dice
+            and setup.difficulty in {Difficulty.BALANCED, Difficulty.BRUTAL},
         )
+
+    def _roll_for(self, story: Story) -> int | None:
+        if not story.fate_dice or story.difficulty not in {Difficulty.BALANCED, Difficulty.BRUTAL}:
+            return None
+        value = self._roll_fate()
+        if not 1 <= value <= 20:
+            raise ValueError("fate roll must be between 1 and 20")
+        return value
 
     async def _generate(
         self, request: ChatRequest, on_event: EventSink, preferred: ProviderModel | None
@@ -433,6 +456,10 @@ class StoryEngine:
             persisted=persisted,
             error=generation.error,
         )
+
+
+def _roll_d20() -> int:
+    return secrets.randbelow(20) + 1
 
 
 def _narrator_count(turns: Sequence[Turn]) -> int:

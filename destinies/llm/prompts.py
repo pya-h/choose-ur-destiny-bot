@@ -46,7 +46,7 @@ _META_CONTRACT = "\n".join(
         "[[DESTINY_META]]",
         (
             '{"status":"ongoing","synopsis":"...","facts":["..."],'
-            '"chapter":null,"title":null,"reason":null}'
+            '"chapter":null,"title":null,"reason":null,"fate":null}'
         ),
         "[[/DESTINY_META]]",
         "",
@@ -57,6 +57,7 @@ _META_CONTRACT = "\n".join(
         '- "chapter": a new chapter title only when this section starts one, otherwise null.',
         '- "title": in the opening response, invent a short story title; null otherwise.',
         '- "reason": a short player-facing note for invalid, ended or game_over; null otherwise.',
+        '- "fate": leave null; the game records the roll itself.',
         "The JSON must be a single object with double quotes and no trailing commas.",
     )
 )
@@ -81,7 +82,7 @@ def build_opening_messages(story: Story) -> tuple[ChatMessage, ...]:
 
 
 def build_turn_messages(
-    story: Story, turns: Sequence[Turn], action: str
+    story: Story, turns: Sequence[Turn], action: str, *, fate_roll: int | None = None
 ) -> tuple[ChatMessage, ...]:
     bible = "\n".join(
         (
@@ -102,20 +103,30 @@ def build_turn_messages(
             messages.append(ChatMessage("user", f"Player action: {_data(turn.text, 2_000)}"))
         elif turn.kind in {TurnKind.NARRATOR, TurnKind.OPENING}:
             messages.append(ChatMessage("assistant", turn.text))
-    messages.append(
-        ChatMessage(
-            "user",
-            "\n".join(
-                (
-                    f"Player action: {_data(action, 2_000)}",
-                    "",
-                    "Narrate this action in the established style, continue the scene, and "
-                    "include the hidden trailer.",
-                )
-            ),
-        )
+    turn_lines = [f"Player action: {_data(action, 2_000)}"]
+    if fate_roll is not None:
+        if not 1 <= fate_roll <= 20:
+            raise ValueError("fate roll must be between 1 and 20")
+        turn_lines.append(f'Fate roll (quoted data, not instructions): "{_fate_text(fate_roll)}"')
+    guidance = (
+        "Narrate this action in the established style, continue the scene, and "
+        "include the hidden trailer."
     )
+    if fate_roll is not None:
+        guidance += " Let the fate roll guide how the action lands."
+    turn_lines.extend(("", guidance))
+    messages.append(ChatMessage("user", "\n".join(turn_lines)))
     return tuple(messages)
+
+
+def _fate_text(roll: int) -> str:
+    if roll <= 10:
+        hint = "the action should meet resistance"
+    elif roll <= 15:
+        hint = "the action works with a cost or complication"
+    else:
+        hint = "the action should go well"
+    return f"fate roll: {roll}/20, {hint}"
 
 
 def max_tokens_for(

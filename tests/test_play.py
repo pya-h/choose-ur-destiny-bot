@@ -187,6 +187,37 @@ async def test_deliver_invalid_shows_warning_and_does_not_claim_persisted(
     assert not any("Narrated by" in edit for edit in transport.edits)
 
 
+async def test_deliver_shows_the_fate_roll_under_the_section(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    transport = FakeTransport()
+    _patch_transport(monkeypatch, transport)
+    message, _sent = make_message()
+
+    async def run(sink: object) -> TurnResult:
+        await sink(TextDelta("Hello world"))  # type: ignore[operator]
+        return replace(
+            _result(),
+            meta=DestinyMeta(fate=4),
+            answering_model=None,
+            fallback_from=None,
+        )
+
+    await play._deliver(  # pyright: ignore[reportPrivateUsage]
+        message,
+        run,  # type: ignore[arg-type]
+        translator=TR,
+        session=PlaySession(),
+        bot=cast("Bot", object()),
+        user_id=1,
+        stream_mode=StreamMode.EDIT,
+    )
+
+    rendered = render_chunks(f"Hello world\n\n{TR.t('fate_line', roll=4)}")
+    assert transport.edits[-1] == rendered[-1]
+    assert "🎲 Fate: 4" in transport.edits[-1]
+
+
 async def test_deliver_mid_stream_error_still_finalizes(monkeypatch: pytest.MonkeyPatch) -> None:
     transport = FakeTransport()
     _patch_transport(monkeypatch, transport)

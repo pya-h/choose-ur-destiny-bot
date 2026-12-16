@@ -234,6 +234,13 @@ async def _after_protagonist(
     await _render_pov(target, translator)
 
 
+def _fate_enabled(data: dict[str, object], difficulty: Difficulty) -> bool:
+    raw = data.get("fate_dice")
+    if isinstance(raw, bool):
+        return raw
+    return difficulty is Difficulty.BRUTAL
+
+
 def _random_values() -> dict[str, str | bool | None]:
     chosen = random_setup(random.SystemRandom())
     return {
@@ -244,6 +251,7 @@ def _random_values() -> dict[str, str | bool | None]:
         "tone": chosen.tone.value,
         "difficulty": chosen.difficulty.value,
         "section_length": chosen.section_length.value,
+        "fate_dice": chosen.fate_dice,
         "randomized": True,
         "editing": False,
     }
@@ -255,14 +263,18 @@ async def _go_confirm(
     await state.set_state(NewStory.CONFIRM)
     data = await state.get_data()
     show_reroll = bool(data.get("randomized")) if randomized is None else randomized
-    keyboard = _confirm_keyboard(translator, randomized=show_reroll)
+    difficulty = _safe_enum(Difficulty, data.get("difficulty"), Difficulty.BALANCED)
+    fate = _fate_enabled(data, difficulty)
+    keyboard = _confirm_keyboard(translator, randomized=show_reroll, fate=fate)
     await target.answer(
         f"{translator.t('ns_confirm_title')}\n\n{_confirmation_card(translator, data)}",
         reply_markup=keyboard,
     )
 
 
-def _confirm_keyboard(translator: Translator, *, randomized: bool) -> InlineKeyboardMarkup:
+def _confirm_keyboard(
+    translator: Translator, *, randomized: bool, fate: bool
+) -> InlineKeyboardMarkup:
     top_row = [
         InlineKeyboardButton(
             text=f"▶️ {translator.t('ns_btn_confirm')}", callback_data=encode("ns_confirm")
@@ -274,6 +286,13 @@ def _confirm_keyboard(translator: Translator, *, randomized: bool) -> InlineKeyb
                 text=f"🔄 {translator.t('ns_btn_reroll')}", callback_data=encode("ns_reroll")
             )
         )
+    fate_label = translator.t("ns_fate_on" if fate else "ns_fate_off")
+    fate_row = [
+        InlineKeyboardButton(
+            text=f"🎲 {translator.t('ns_btn_fate')}: {fate_label}",
+            callback_data=encode("ns_fate"),
+        )
+    ]
     edit_buttons = [
         InlineKeyboardButton(
             text=f"✏️ {translator.t(f'ns_edit_{field}')}",
@@ -282,7 +301,7 @@ def _confirm_keyboard(translator: Translator, *, randomized: bool) -> InlineKeyb
         for field in _EDIT_FIELDS
     ]
     return InlineKeyboardMarkup(
-        inline_keyboard=[top_row, *_kb_rows(edit_buttons), _controls(translator)]
+        inline_keyboard=[top_row, fate_row, *_kb_rows(edit_buttons), _controls(translator)]
     )
 
 
@@ -295,6 +314,7 @@ def _confirmation_card(translator: Translator, data: dict[str, object]) -> str:
     length = _safe_enum(SectionLength, data.get("section_length"), SectionLength.SHORT)
     premise = data.get("premise")
     protagonist = data.get("protagonist")
+    fate = _fate_enabled(data, difficulty)
     return translator.t(
         "ns_confirm_card",
         genre=genre_label(genre_value, language),
@@ -304,6 +324,7 @@ def _confirmation_card(translator: Translator, data: dict[str, object]) -> str:
         tone=translator.t(f"tone_{tone.value}"),
         difficulty=translator.t(f"difficulty_{difficulty.value}"),
         length=translator.t(f"length_{length.value}"),
+        fate=translator.t("ns_fate_on" if fate else "ns_fate_off"),
     )
 
 
@@ -332,6 +353,7 @@ def _setup_from(user: User, data: dict[str, object]) -> StorySetup:
         tone=tone,
         difficulty=difficulty,
         section_length=length,
+        fate_dice=_fate_enabled(data, difficulty),
     )
 
 
@@ -560,7 +582,7 @@ async def on_difficulty(callback: CallbackQuery, translator: Translator, state: 
     if value not in {d.value for d in Difficulty}:
         await _stale(callback, translator)
         return
-    await state.update_data(difficulty=value)
+    await state.update_data(difficulty=value, fate_dice=value == Difficulty.BRUTAL.value)
     target = _message_of(callback)
     if target is None:
         return
@@ -625,6 +647,23 @@ async def on_edit(callback: CallbackQuery, translator: Translator, state: FSMCon
         case "section_length":
             await state.set_state(NewStory.SECTION_LENGTH)
             await _render_length(target, translator)
+
+
+@router.callback_query(F.data == encode("ns_fate"))
+async def on_fate_toggle(
+    callback: CallbackQuery, translator: Translator, state: FSMContext
+) -> None:
+    await callback.answer()
+    if await state.get_state() != NewStory.CONFIRM:
+        await _stale(callback, translator)
+        return
+    target = _message_of(callback)
+    if target is None:
+        return
+    data = await state.get_data()
+    difficulty = _safe_enum(Difficulty, data.get("difficulty"), Difficulty.BALANCED)
+    await state.update_data(fate_dice=not _fate_enabled(data, difficulty))
+    await _go_confirm(target, translator, state)
 
 
 @router.callback_query(F.data == encode("ns_reroll"))

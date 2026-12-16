@@ -99,6 +99,12 @@ def test_turn_messages_include_bible_history_and_the_new_action() -> None:
     assert 'Player action: "I open the door."' in messages[-1].content
 
 
+def test_turn_prompt_quotes_the_fate_roll_as_data() -> None:
+    messages = build_turn_messages(STORY, (), "I open the door.", fate_roll=4)
+
+    assert '"fate roll: 4/20, the action should meet resistance"' in messages[-1].content
+
+
 def test_max_tokens_leave_room_for_the_trailer() -> None:
     assert max_tokens_for(SectionLength.SHORT, 600) == 600
     assert max_tokens_for(SectionLength.LONG, 600) == 1_000

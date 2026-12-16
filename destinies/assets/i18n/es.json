@@ -59,7 +59,7 @@
   "length_balanced": "Equilibrado (220-350)",
   "length_long": "Largo (350-500)",
   "ns_confirm_title": "¿Listo para empezar?",
-  "ns_confirm_card": "Género: {genre}\nPremisa: {premise}\nHéroe: {protagonist}\nPOV: {pov}\nTono: {tone}\nDificultad: {difficulty}\nLongitud: {length}",
+  "ns_confirm_card": "Género: {genre}\nPremisa: {premise}\nHéroe: {protagonist}\nPOV: {pov}\nTono: {tone}\nDificultad: {difficulty}\nLongitud: {length}\nDados del destino: {fate}",
   "ns_premise_none": "(inventar una)",
   "ns_btn_confirm": "Empezar",
   "ns_btn_cancel": "Cancelar",
@@ -239,5 +239,9 @@
   "ns_edit_difficulty": "Dificultad",
   "ns_edit_section_length": "Longitud",
   "btn_retry": "Reintentar",
-  "retry_unavailable": "No hay una sección anterior para reintentar. La apertura no se puede reintentar."
+  "retry_unavailable": "No hay una sección anterior para reintentar. La apertura no se puede reintentar.",
+  "fate_line": "🎲 Destino: {roll}",
+  "ns_btn_fate": "Dados del destino",
+  "ns_fate_on": "Sí",
+  "ns_fate_off": "No"
 }

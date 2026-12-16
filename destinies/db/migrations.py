@@ -150,6 +150,10 @@ _SCHEMA_V6: tuple[str, ...] = (
     "UPDATE users SET stream_mode = CASE WHEN streaming = 1 THEN 'live' ELSE 'off' END",
 )
 
+_SCHEMA_V7: tuple[str, ...] = (
+    "ALTER TABLE stories ADD COLUMN fate_dice INTEGER NOT NULL DEFAULT 0",
+)
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(version=1, statements=_SCHEMA_V1),
     Migration(version=2, statements=_SCHEMA_V2),
@@ -157,6 +161,7 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(version=4, statements=_SCHEMA_V4),
     Migration(version=5, statements=_SCHEMA_V5),
     Migration(version=6, statements=_SCHEMA_V6),
+    Migration(version=7, statements=_SCHEMA_V7),
 )
 
 

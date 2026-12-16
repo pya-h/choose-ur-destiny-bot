@@ -237,5 +237,7 @@
   "ns_edit_pov": "Perspektive",
   "ns_edit_tone": "Ton",
   "ns_edit_difficulty": "Schwierigkeit",
-  "ns_edit_section_length": "Länge"
+  "ns_edit_section_length": "Länge",
+  "btn_retry": "Erneut versuchen",
+  "retry_unavailable": "Es gibt keinen früheren Abschnitt zum Wiederholen. Der Anfang kann nicht wiederholt werden."
 }

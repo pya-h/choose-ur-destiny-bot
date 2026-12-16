@@ -237,5 +237,7 @@
   "ns_edit_pov": "دید",
   "ns_edit_tone": "لحن",
   "ns_edit_difficulty": "دشواری",
-  "ns_edit_section_length": "طول"
+  "ns_edit_section_length": "طول",
+  "btn_retry": "تلاش دوباره",
+  "retry_unavailable": "بخش قبلی برای تولید دوباره وجود ندارد. شروع داستان را نمی‌توان دوباره ساخت."
 }

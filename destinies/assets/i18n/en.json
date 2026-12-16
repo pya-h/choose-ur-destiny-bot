@@ -237,5 +237,7 @@
   "ns_edit_pov": "POV",
   "ns_edit_tone": "Tone",
   "ns_edit_difficulty": "Difficulty",
-  "ns_edit_section_length": "Length"
+  "ns_edit_section_length": "Length",
+  "btn_retry": "Retry",
+  "retry_unavailable": "There is no earlier section to retry. The opening can't be retried."
 }

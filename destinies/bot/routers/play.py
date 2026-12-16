@@ -36,6 +36,7 @@ from destinies.story.codex import render_codex
 from destinies.story.engine import (
     EventSink,
     OpeningUndoError,
+    RetryUnavailableError,
     StoryEngine,
     TurnResult,
     UndoUnavailableError,
@@ -58,6 +59,10 @@ def turn_keyboard(translator: Translator, *, suggestions: bool = True) -> Inline
             ),
             InlineKeyboardButton(
                 text=translator.t("btn_undo"), callback_data=encode("turn", "undo")
+            ),
+            InlineKeyboardButton(
+                text=f"🔄 {translator.t('btn_retry')}",
+                callback_data=encode("turn", "retry"),
             ),
         ]
     ]
@@ -427,6 +432,51 @@ async def on_undo(
         await target.answer(translator.t("undo_unavailable"))
         return
     await target.answer(translator.t("undo_done"))
+
+
+@router.callback_query(F.data == encode("turn", "retry"))
+async def on_retry(
+    callback: CallbackQuery,
+    translator: Translator,
+    user: User,
+    repository: Repository,
+    engine: StoryEngine,
+    session: PlaySession,
+    bot: Bot,
+    play_config: PlayConfig = DEFAULT_PLAY_CONFIG,
+) -> None:
+    await callback.answer()
+    target = _message_of(callback)
+    if target is None:
+        return
+    if session.lock.locked():
+        await target.answer(translator.t("still_writing"))
+        return
+    story = await repository.get_active_story(user.user_id)
+    if story is None:
+        await target.answer(translator.t("no_active_story"))
+        return
+    try:
+        await engine.retry_action_text(story)
+    except RetryUnavailableError:
+        await target.answer(translator.t("retry_unavailable"))
+        return
+
+    async def run(sink: EventSink) -> TurnResult:
+        return await engine.retry(story, on_event=sink, preferred=user.preferences.preferred)
+
+    result = await _deliver(
+        target,
+        run,
+        translator=translator,
+        session=session,
+        bot=bot,
+        user_id=user.user_id,
+        config=play_config,
+        stream_mode=user.preferences.stream_mode,
+    )
+    if result is not None and result.persisted:
+        await notify_story_achievements(target, translator, repository, user.user_id, result.story)
 
 
 @router.callback_query(F.data == encode("turn", "suggest"))

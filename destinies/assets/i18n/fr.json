@@ -237,5 +237,7 @@
   "ns_edit_pov": "POV",
   "ns_edit_tone": "Ton",
   "ns_edit_difficulty": "Difficulté",
-  "ns_edit_section_length": "Longueur"
+  "ns_edit_section_length": "Longueur",
+  "btn_retry": "Réessayer",
+  "retry_unavailable": "Il n'y a pas de section précédente à régénérer. L'ouverture ne peut pas être régénérée."
 }

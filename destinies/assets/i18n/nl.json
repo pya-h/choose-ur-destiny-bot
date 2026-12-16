@@ -237,5 +237,7 @@
   "ns_edit_pov": "Perspectief",
   "ns_edit_tone": "Toon",
   "ns_edit_difficulty": "Moeilijkheid",
-  "ns_edit_section_length": "Lengte"
+  "ns_edit_section_length": "Lengte",
+  "btn_retry": "Opnieuw",
+  "retry_unavailable": "Er is geen eerdere sectie om opnieuw te maken. De opening kan niet opnieuw."
 }

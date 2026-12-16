@@ -237,5 +237,7 @@
   "ns_edit_pov": "POV",
   "ns_edit_tone": "Tono",
   "ns_edit_difficulty": "Dificultad",
-  "ns_edit_section_length": "Longitud"
+  "ns_edit_section_length": "Longitud",
+  "btn_retry": "Reintentar",
+  "retry_unavailable": "No hay una sección anterior para reintentar. La apertura no se puede reintentar."
 }

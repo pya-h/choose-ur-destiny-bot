@@ -12,7 +12,12 @@ from destinies.llm.health import HealthRegistry
 from destinies.llm.ratelimit import RateLimiter
 from destinies.llm.router import LlmRouter, RouterConfig
 from destinies.llm.types import ChatRequest, StreamEvent, TextDelta
-from destinies.story.engine import EngineConfig, StoryEngine, UndoUnavailableError
+from destinies.story.engine import (
+    EngineConfig,
+    RetryUnavailableError,
+    StoryEngine,
+    UndoUnavailableError,
+)
 from destinies.story.models import (
     POV,
     Difficulty,
@@ -474,6 +479,62 @@ async def test_recap_returns_three_narrator_beats_in_steady_state(repository: Re
 
     assert len(beats) == 3
     assert beats == ("Section 2.", "Section 3.", "Section 4.")
+
+
+async def test_retry_replays_the_same_action_and_replaces_rows(repository: Repository) -> None:
+    engine, client = _engine(
+        repository,
+        _section("Rain fell.", synopsis="first", facts=("first",)),
+        _section("The door creaked.", synopsis="second", facts=("second",)),
+        _section("The door burst open.", synopsis="retried", facts=("retried",)),
+    )
+    opening = await engine.start_story(_setup())
+    first = await engine.take_action(opening.story, "I push the door.")
+
+    retried = await engine.retry(first.story)
+
+    assert retried.persisted is True
+    assert retried.prose == "The door burst open."
+    stored = await repository.get_story(1, "story-1")
+    assert stored is not None
+    assert stored.turn_count == 2
+    assert stored.synopsis == "retried"
+    assert json.loads(stored.codex_json) == {"facts": ["first", "retried"]}
+    assert stored.word_count == (
+        first.story.word_count
+        - len(["The", "door", "creaked."])
+        + len(["The", "door", "burst", "open."])
+    )
+    turns = await repository.recent_turns(stored.id, 10)
+    assert [turn.kind for turn in turns] == [TurnKind.OPENING, TurnKind.ACTION, TurnKind.NARRATOR]
+    assert [turn.text for turn in turns[-2:]] == ["I push the door.", "The door burst open."]
+    assert len(client.calls) == 3
+    assert client.calls[-1].messages[-1].content.find('"I push the door."') >= 0
+
+
+async def test_retry_is_refused_on_the_opening_and_finished_stories(
+    repository: Repository,
+) -> None:
+    engine, _ = _engine(
+        repository,
+        _section("Rain fell."),
+        _section("Done.", status="ended"),
+    )
+    opening = await engine.start_story(_setup())
+    try:
+        await engine.retry(opening.story)
+    except RetryUnavailableError:
+        pass
+    else:
+        raise AssertionError("opening retry should be refused")
+
+    ended = await engine.take_action(opening.story, "I finish it.")
+    try:
+        await engine.retry(ended.story)
+    except RetryUnavailableError:
+        pass
+    else:
+        raise AssertionError("finished retry should be refused")
 
 
 async def test_suggest_returns_up_to_three_in_world_actions(repository: Repository) -> None:

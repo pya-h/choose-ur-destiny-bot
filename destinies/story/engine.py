@@ -96,6 +96,10 @@ class OpeningUndoError(UndoUnavailableError):
     """Undoing the opening would leave an active story with nothing to continue from."""
 
 
+class RetryUnavailableError(Exception):
+    """The last section cannot be regenerated: no action precedes it or the story is over."""
+
+
 async def _ignore_event(event: StreamEvent) -> None:
     return None
 
@@ -264,6 +268,36 @@ class StoryEngine:
         )
         await self._repository.undo_from(state, first_seq)
         return state
+
+    async def retry_action_text(self, story: Story) -> str:
+        """Return the stored action of the last section, or explain why retry is unavailable."""
+        if story.status.is_finished:
+            raise RetryUnavailableError("story is finished")
+        turns = await self._repository.all_turns(story.id)
+        narrators = [turn for turn in turns if turn.kind in _NARRATOR_KINDS]
+        if not narrators:
+            raise RetryUnavailableError("story has no section to retry")
+        last = narrators[-1]
+        if last.kind is TurnKind.OPENING:
+            raise RetryUnavailableError("the opening cannot be retried")
+        action_turn = next(
+            (turn for turn in turns if turn.kind is TurnKind.ACTION and turn.seq + 1 == last.seq),
+            None,
+        )
+        if action_turn is None:
+            raise RetryUnavailableError("story has no action to replay")
+        return action_turn.text
+
+    async def retry(
+        self,
+        story: Story,
+        *,
+        on_event: EventSink = _ignore_event,
+        preferred: ProviderModel | None = None,
+    ) -> TurnResult:
+        action = await self.retry_action_text(story)
+        restored = await self.undo(story)
+        return await self.take_action(restored, action, on_event=on_event, preferred=preferred)
 
     async def end_story(self, story: Story) -> Story:
         now = self._clock()

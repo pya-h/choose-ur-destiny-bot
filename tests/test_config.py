@@ -143,6 +143,21 @@ def test_tests_never_read_the_host_env() -> None:
     assert Settings().secret_values() == ()
 
 
+def test_settings_with_ignores_a_local_env_file(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".env").write_text(
+        "TELEGRAM_BOT_TOKEN=leaked-token\nGEMINI_API_KEY=leaked-key\n", encoding="utf-8"
+    )
+
+    settings = settings_with()
+
+    assert settings.telegram_bot_token is None
+    assert settings.gemini_api_key is None
+    assert settings.secret_values() == ()
+
+
 def test_extra_body_json_is_parsed_per_provider() -> None:
     settings = settings_with(
         llm_extra_body_json='{"groq":{"top_p":0.9},"gemini":{"temperature":0.2}}'

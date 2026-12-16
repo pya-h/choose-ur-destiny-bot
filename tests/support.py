@@ -16,8 +16,8 @@ from destinies.story.models import ProviderModel
 
 
 def settings_with(**overrides: object) -> Settings:
-    # the autouse `_isolated_settings` fixture keeps the host's .env and variables out
-    return Settings.model_validate(overrides)
+    # explicit none keeps the host's .env out; the autouse fixture clears shell variables
+    return Settings(_env_file=None, **overrides)  # pyright: ignore[reportCallIssue]  # pydantic hides settings kwargs
 
 
 def provider_spec(

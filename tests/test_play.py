@@ -218,6 +218,41 @@ async def test_deliver_shows_the_fate_roll_under_the_section(
     assert "🎲 Fate: 4" in transport.edits[-1]
 
 
+async def test_deliver_shows_hero_status_only_when_it_changes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    transport = FakeTransport()
+    _patch_transport(monkeypatch, transport)
+    message, _sent = make_message()
+    changed_story = replace(
+        _story(), state_json='{"health":72,"location":"Old Harbour","inventory":["brass key"]}'
+    )
+
+    async def run(sink: object) -> TurnResult:
+        await sink(TextDelta("Hello world"))  # type: ignore[operator]
+        return replace(
+            _result(),
+            story=changed_story,
+            meta=DestinyMeta(),
+            answering_model=None,
+            fallback_from=None,
+            state_changed=True,
+        )
+
+    await play._deliver(  # pyright: ignore[reportPrivateUsage]
+        message,
+        run,  # type: ignore[arg-type]
+        translator=TR,
+        session=PlaySession(),
+        bot=cast("Bot", object()),
+        user_id=1,
+        stream_mode=StreamMode.EDIT,
+    )
+
+    rendered = render_chunks("Hello world\n\n❤️ 72 · 📍 Old Harbour · 🎒 brass key")
+    assert transport.edits[-1] == rendered[-1]
+
+
 async def test_deliver_mid_stream_error_still_finalizes(monkeypatch: pytest.MonkeyPatch) -> None:
     transport = FakeTransport()
     _patch_transport(monkeypatch, transport)

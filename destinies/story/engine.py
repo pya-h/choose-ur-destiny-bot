@@ -44,6 +44,13 @@ from destinies.story.models import (
     Turn,
     TurnKind,
 )
+from destinies.story.state import (
+    empty_state,
+    has_state,
+    merge_state,
+    state_from_json,
+    state_to_json,
+)
 from destinies.story.text import (
     MAX_ACTION_LENGTH,
     MAX_TITLE_LENGTH,
@@ -75,6 +82,7 @@ class TurnResult:
     fallback_from: ProviderModel | None
     persisted: bool
     error: str | None = None
+    state_changed: bool = False
 
     @property
     def finished(self) -> bool:
@@ -147,6 +155,22 @@ class StoryEngine:
             )
 
         meta = generation.section.meta
+        current_state = empty_state()
+        effective_state = merge_state(current_state, meta.state)
+        state_changed = has_state(effective_state) and effective_state != current_state
+        effective_meta = meta.model_copy(
+            update={
+                "state": effective_state
+                if meta.state is not None or has_state(effective_state)
+                else None
+            }
+        )
+        effective_generation = replace(
+            generation,
+            section=ParsedSection(
+                generation.section.prose, effective_meta, generation.section.had_marker
+            ),
+        )
         effective_synopsis = meta.synopsis
         meta_title = clean_user_text(meta.title, MAX_TITLE_LENGTH) if meta.title else ""
         if keep_setup_title and story.title:
@@ -161,11 +185,12 @@ class StoryEngine:
             title=title,
             synopsis=effective_synopsis,
             codex_json=codex_with_facts(meta.facts),
+            state_json=state_to_json(effective_state),
             turn_count=1,
             word_count=_word_count(generation.section.prose),
             updated_at=self._clock(),
         )
-        checkpoint_meta = meta.model_copy(update={"synopsis": effective_synopsis})
+        checkpoint_meta = effective_meta.model_copy(update={"synopsis": effective_synopsis})
         await self._repository.commit_story(
             state,
             (
@@ -176,7 +201,13 @@ class StoryEngine:
             create=True,
         )
         saved = await self._repository.recent_turns(state.id, 1)
-        return self._result(state, generation, persisted=True, turn=saved[0] if saved else None)
+        return self._result(
+            state,
+            effective_generation,
+            persisted=True,
+            turn=saved[0] if saved else None,
+            state_changed=state_changed,
+        )
 
     async def take_action(
         self,
@@ -208,7 +239,17 @@ class StoryEngine:
             return self._result(story, generation, persisted=False)
 
         meta = generation.section.meta
-        effective_meta = meta.model_copy(update={"fate": fate_roll})
+        current_state = state_from_json(story.state_json)
+        effective_state = merge_state(current_state, meta.state)
+        state_changed = effective_state != current_state
+        effective_meta = meta.model_copy(
+            update={
+                "fate": fate_roll,
+                "state": effective_state
+                if meta.state is not None or has_state(current_state) or has_state(effective_state)
+                else None,
+            }
+        )
         effective_generation = replace(
             generation,
             section=ParsedSection(
@@ -226,6 +267,7 @@ class StoryEngine:
             story,
             synopsis=effective_synopsis,
             codex_json=codex_with_facts(facts),
+            state_json=state_to_json(effective_state),
             status=status,
             turn_count=story.turn_count + 1,
             word_count=story.word_count + _word_count(generation.section.prose),
@@ -245,7 +287,11 @@ class StoryEngine:
         )
         saved = await self._repository.recent_turns(state.id, 1)
         return self._result(
-            state, effective_generation, persisted=True, turn=saved[0] if saved else None
+            state,
+            effective_generation,
+            persisted=True,
+            turn=saved[0] if saved else None,
+            state_changed=state_changed,
         )
 
     async def undo(self, story: Story) -> Story:
@@ -265,12 +311,13 @@ class StoryEngine:
 
         removed = [turn for turn in turns if turn.seq >= first_seq]
         remaining = [turn for turn in turns if turn.seq < first_seq]
-        synopsis, codex_json = _rebuild_checkpoint(remaining)
+        synopsis, codex_json, state_json = _rebuild_checkpoint(remaining)
         removed_narrator = [turn for turn in removed if turn.kind in _NARRATOR_KINDS]
         state = replace(
             story,
             synopsis=synopsis,
             codex_json=codex_json,
+            state_json=state_json,
             status=StoryStatus.ACTIVE,
             turn_count=max(0, story.turn_count - _narrator_count(removed)),
             word_count=max(
@@ -444,7 +491,12 @@ class StoryEngine:
 
     @staticmethod
     def _result(
-        story: Story, generation: _Generation, *, persisted: bool, turn: Turn | None = None
+        story: Story,
+        generation: _Generation,
+        *,
+        persisted: bool,
+        turn: Turn | None = None,
+        state_changed: bool = False,
     ) -> TurnResult:
         return TurnResult(
             story=story,
@@ -455,6 +507,7 @@ class StoryEngine:
             fallback_from=generation.fallback_from,
             persisted=persisted,
             error=generation.error,
+            state_changed=state_changed,
         )
 
 
@@ -474,17 +527,20 @@ def _merged_facts(existing: Sequence[str], new: Sequence[str]) -> list[str]:
     return merged[-MAX_CODEX_FACTS:]
 
 
-def _rebuild_checkpoint(turns: Sequence[Turn]) -> tuple[str, str]:
-    """Replay remaining narrator checkpoints to restore synopsis + accumulated canon."""
+def _rebuild_checkpoint(turns: Sequence[Turn]) -> tuple[str, str, str]:
+    """Replay remaining narrator checkpoints to restore synopsis, canon and hero state."""
     synopsis = ""
     facts: list[str] = []
+    hero_state = empty_state()
     for turn in turns:
         if turn.kind not in _NARRATOR_KINDS:
             continue
         meta = meta_from_json(turn.meta_json)
         synopsis = meta.synopsis or synopsis
         facts = _merged_facts(facts, meta.facts)
-    return synopsis, codex_with_facts(facts)
+        if meta.state is not None:
+            hero_state = merge_state(hero_state, meta.state)
+    return synopsis, codex_with_facts(facts), state_to_json(hero_state)
 
 
 def _word_count(text: str) -> int:

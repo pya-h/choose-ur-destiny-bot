@@ -42,6 +42,7 @@ from destinies.story.engine import (
     UndoUnavailableError,
 )
 from destinies.story.models import ProviderModel, Story, StorySetup, StreamMode, User
+from destinies.story.state import compact_state_line, has_state, state_from_json
 from destinies.story.text import MAX_ACTION_LENGTH, has_control_characters
 
 logger = logging.getLogger(__name__)
@@ -258,6 +259,16 @@ async def _deliver(
                         translator.t("fallback_from", model=str(result.fallback_from)),
                     )
                 )
+            hero_state = state_from_json(result.story.state_json)
+            if (
+                result.persisted
+                and result.error is None
+                and result.meta.status is not MetaStatus.INVALID
+                and result.state_changed
+                and has_state(hero_state)
+            ):
+                state_line = compact_state_line(hero_state)
+                footer = f"{footer}\n{state_line}" if footer else state_line
             if (
                 result.persisted
                 and result.error is None
@@ -756,6 +767,11 @@ def _codex_labels(translator: Translator) -> dict[str, str]:
         "promises": translator.t("codex_promises"),
         "facts": translator.t("codex_facts"),
         "empty": translator.t("codex_empty"),
+        "state": translator.t("codex_state"),
+        "health": translator.t("codex_health"),
+        "location": translator.t("codex_location"),
+        "inventory": translator.t("codex_inventory"),
+        "companions": translator.t("codex_companions"),
     }
 
 

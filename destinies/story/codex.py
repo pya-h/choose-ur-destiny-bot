@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 
 from destinies.story.context import facts_from_codex
 from destinies.story.models import Story
+from destinies.story.state import state_from_json
 
 _PROTAGONIST = "protagonist"
 
@@ -182,6 +183,27 @@ def render_codex(translator_labels: dict[str, str], story: Story) -> str:
     lines = [translator_labels.get("title", "Codex")]
     if report.protagonist:
         lines.append(f"{translator_labels.get('protagonist', 'Protagonist')}: {report.protagonist}")
+    hero_state = state_from_json(story.state_json)
+    state_lines: list[str] = []
+    if hero_state.health is not None:
+        state_lines.append(f"{translator_labels.get('health', 'Health')}: {hero_state.health}")
+    if hero_state.location:
+        state_lines.append(
+            f"{translator_labels.get('location', 'Location')}: {hero_state.location}"
+        )
+    if hero_state.inventory:
+        state_lines.append(
+            f"{translator_labels.get('inventory', 'Inventory')}: " + ", ".join(hero_state.inventory)
+        )
+    if hero_state.companions:
+        state_lines.append(
+            f"{translator_labels.get('companions', 'Companions')}: "
+            + ", ".join(hero_state.companions)
+        )
+    if state_lines:
+        lines.append("")
+        lines.append(translator_labels.get("state", "Status"))
+        lines.extend(f"• {entry}" for entry in state_lines)
     sections = (
         ("characters", report.characters),
         ("places", report.places),

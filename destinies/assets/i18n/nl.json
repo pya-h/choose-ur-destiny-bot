@@ -243,5 +243,10 @@
   "fate_line": "🎲 Lot: {roll}",
   "ns_btn_fate": "Lotdobbelstenen",
   "ns_fate_on": "Aan",
-  "ns_fate_off": "Uit"
+  "ns_fate_off": "Uit",
+  "codex_state": "Status",
+  "codex_health": "Gezondheid",
+  "codex_location": "Locatie",
+  "codex_inventory": "Inventaris",
+  "codex_companions": "Metgezellen"
 }

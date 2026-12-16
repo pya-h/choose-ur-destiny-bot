@@ -243,5 +243,10 @@
   "fate_line": "🎲 Fate: {roll}",
   "ns_btn_fate": "Fate dice",
   "ns_fate_on": "On",
-  "ns_fate_off": "Off"
+  "ns_fate_off": "Off",
+  "codex_state": "Status",
+  "codex_health": "Health",
+  "codex_location": "Location",
+  "codex_inventory": "Inventory",
+  "codex_companions": "Companions"
 }

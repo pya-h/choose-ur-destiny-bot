@@ -204,6 +204,7 @@ class Story:
     updated_at: datetime
     ended_at: datetime | None
     fate_dice: bool = False
+    state_json: str = "{}"
 
 
 @dataclass(frozen=True, slots=True)

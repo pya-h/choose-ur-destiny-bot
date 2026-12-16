@@ -243,5 +243,10 @@
   "fate_line": "🎲 Destino: {roll}",
   "ns_btn_fate": "Dados del destino",
   "ns_fate_on": "Sí",
-  "ns_fate_off": "No"
+  "ns_fate_off": "No",
+  "codex_state": "Estado",
+  "codex_health": "Salud",
+  "codex_location": "Ubicación",
+  "codex_inventory": "Inventario",
+  "codex_companions": "Compañeros"
 }

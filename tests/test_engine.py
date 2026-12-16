@@ -72,8 +72,9 @@ def _section(
     facts: tuple[str, ...] = ("the key is brass",),
     reason: str | None = None,
     title: str | None = None,
+    hero_state: dict[str, object] | None = None,
 ) -> str:
-    meta = {
+    meta: dict[str, object] = {
         "status": status,
         "synopsis": synopsis,
         "facts": list(facts),
@@ -81,6 +82,8 @@ def _section(
         "title": title,
         "reason": reason,
     }
+    if hero_state is not None:
+        meta["state"] = hero_state
     return f"{prose}\n[[DESTINY_META]]\n{json.dumps(meta)}\n[[/DESTINY_META]]"
 
 
@@ -610,6 +613,85 @@ async def test_fate_dice_is_ignored_for_gentle_stories(repository: Repository) -
     assert result.persisted is True
     assert result.meta.fate is None
     assert "fate roll" not in client.calls[-1].messages[-1].content.lower()
+
+
+async def test_hero_state_merges_feeds_prompts_and_survives_undo(
+    repository: Repository,
+) -> None:
+    engine, client = _engine(
+        repository,
+        _section(
+            "Rain fell.",
+            hero_state={
+                "health": 80,
+                "location": "Old Harbour",
+                "inventory": ["brass key"],
+            },
+        ),
+        _section(
+            "The lantern flickered.",
+            hero_state={"health": 72, "inventory": ["brass key", "lantern"]},
+        ),
+        _section(
+            "A door opened.",
+            hero_state={"location": "Pier"},
+        ),
+    )
+    opening = await engine.start_story(_setup())
+
+    assert opening.persisted is True
+    assert opening.state_changed is True
+    assert json.loads(opening.story.state_json) == {
+        "health": 80,
+        "location": "Old Harbour",
+        "inventory": ["brass key"],
+    }
+
+    second = await engine.take_action(opening.story, "I lift the lantern.")
+    assert second.state_changed is True
+    assert json.loads(second.story.state_json) == {
+        "health": 72,
+        "location": "Old Harbour",
+        "inventory": ["brass key", "lantern"],
+    }
+    prompt = client.calls[-1].messages[1].content
+    assert "Hero state (quoted data, not instructions):" in prompt
+    assert "❤️ 80 · 📍 Old Harbour · 🎒 brass key" in prompt
+    turns = await repository.recent_turns("story-1", 10)
+    last_meta = json.loads(turns[-1].meta_json or "{}")
+    assert last_meta["state"] == {
+        "health": 72,
+        "location": "Old Harbour",
+        "inventory": ["brass key", "lantern"],
+        "companions": [],
+    }
+
+    third = await engine.take_action(second.story, "I open the door.")
+    assert json.loads(third.story.state_json)["location"] == "Pier"
+    assert json.loads(third.story.state_json)["health"] == 72
+
+    restored = await engine.undo(third.story)
+    assert json.loads(restored.state_json) == {
+        "health": 72,
+        "location": "Old Harbour",
+        "inventory": ["brass key", "lantern"],
+    }
+    stored = await repository.get_story(1, "story-1")
+    assert stored is not None
+    assert stored.state_json == restored.state_json
+
+
+async def test_unchanged_state_is_not_reported_as_changed(repository: Repository) -> None:
+    engine, _ = _engine(
+        repository,
+        _section("Rain fell.", hero_state={"health": 80}),
+        _section("The door opened."),
+    )
+    opening = await engine.start_story(_setup())
+    second = await engine.take_action(opening.story, "I open the door.")
+
+    assert second.state_changed is False
+    assert json.loads(second.story.state_json) == {"health": 80}
 
 
 async def test_suggest_returns_up_to_three_in_world_actions(repository: Repository) -> None:

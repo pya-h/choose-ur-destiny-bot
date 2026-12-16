@@ -243,5 +243,10 @@
   "fate_line": "🎲 سرنوشت: {roll}",
   "ns_btn_fate": "تاس سرنوشت",
   "ns_fate_on": "روشن",
-  "ns_fate_off": "خاموش"
+  "ns_fate_off": "خاموش",
+  "codex_state": "وضعیت",
+  "codex_health": "سلامت",
+  "codex_location": "مکان",
+  "codex_inventory": "وسایل",
+  "codex_companions": "همراهان"
 }

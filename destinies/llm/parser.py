@@ -6,8 +6,11 @@ import json
 import re
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import cast
 
 from pydantic import BaseModel, Field, ValidationError, field_validator
+
+from destinies.story.state import HeroState
 
 # models write the markers with stray spaces or in lowercase; accept both
 _OPEN = re.compile(r"\[\[\s*DESTINY_META\s*\]\]", re.IGNORECASE)
@@ -39,6 +42,7 @@ class DestinyMeta(BaseModel):
     title: str | None = None
     reason: str | None = None
     fate: int | None = None
+    state: HeroState | None = None
 
     @field_validator("facts")
     @classmethod
@@ -72,6 +76,14 @@ class DestinyMeta(BaseModel):
         if isinstance(value, bool) or not isinstance(value, int):
             return None
         return value if 1 <= value <= 20 else None
+
+    @field_validator("state", mode="before")
+    @classmethod
+    def _valid_state(cls, value: object) -> dict[str, object] | None:
+        if not isinstance(value, dict):
+            return None
+        items = cast("dict[object, object]", value)
+        return {str(key): item for key, item in items.items()}
 
 
 @dataclass(frozen=True, slots=True)

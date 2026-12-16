@@ -23,8 +23,9 @@ from destinies.bot.i18n import Translator
 from destinies.bot.keyboards import back_to_menu
 from destinies.bot.routers.export import export_keyboard, sanitized_filename
 from destinies.bot.streaming import MAX_TELEGRAM_CHARS, render_chunks
-from destinies.db.repository import Repository
+from destinies.db.repository import Repository, StoryNotFoundError
 from destinies.export.text import render_txt
+from destinies.story.branch import branch_story
 from destinies.story.context import narrator_texts
 from destinies.story.genres import genre_label
 from destinies.story.models import StoryCursor, StoryStatus, TurnKind, User
@@ -168,6 +169,11 @@ async def _story_view(
     )
     actions.append(
         InlineKeyboardButton(
+            text=translator.t("btn_branch"), callback_data=encode("story", "branch", story.id)
+        )
+    )
+    actions.append(
+        InlineKeyboardButton(
             text=translator.t("read_full_story"), callback_data=encode("story", "read", story.id)
         )
     )
@@ -212,6 +218,51 @@ async def _recap(
         lines.append(translator.t("recap_synopsis", synopsis=story.synopsis))
     lines.extend(beats)
     await target.answer("\n\n".join(lines))
+
+
+async def _branch_picker(
+    target: Message, translator: Translator, user: User, repository: Repository, story_id: str
+) -> None:
+    story = await repository.get_story(user.user_id, story_id)
+    if story is None:
+        await target.answer(translator.t("story_not_found"))
+        return
+    turns = await repository.all_turns(story_id)
+    seqs = sorted({turn.seq for turn in turns if turn.kind in _NARRATOR_KINDS})
+    if not seqs:
+        await target.answer(translator.t("branch_empty"))
+        return
+    lines = [translator.t("branch_picker_title")]
+    buttons: list[InlineKeyboardButton] = []
+    for seq in seqs:
+        buttons.append(
+            InlineKeyboardButton(
+                text=str(seq),
+                callback_data=encode("story", "branch_pick", story_id, str(seq)),
+            )
+        )
+    rows = _kb_rows(buttons, 2)
+    await target.answer("\n\n".join(lines), reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+
+
+async def _branch_pick(
+    target: Message,
+    translator: Translator,
+    user: User,
+    repository: Repository,
+    story_id: str,
+    seq_part: str,
+) -> None:
+    if not seq_part.isdigit():
+        await target.answer(translator.t("branch_invalid"))
+        return
+    seq = int(seq_part)
+    try:
+        await branch_story(repository, user.user_id, story_id, seq)
+    except (StoryNotFoundError, ValueError):
+        await target.answer(translator.t("branch_invalid"))
+        return
+    await target.answer(translator.t("branch_created", seq=seq))
 
 
 async def _read_full(
@@ -311,6 +362,11 @@ async def on_story(
         await _story_view(target, translator, user, repository, story_id)
     elif action == "recap":
         await _recap(target, translator, user, repository, story_id)
+    elif action == "branch":
+        await _branch_picker(target, translator, user, repository, story_id)
+    elif action == "branch_pick":
+        seq_part = parsed.parts[2] if len(parsed.parts) > 2 else ""
+        await _branch_pick(target, translator, user, repository, story_id, seq_part)
     elif action == "read":
         await _read_full(target, translator, user, repository, story_id)
     elif action == "export":

@@ -254,5 +254,10 @@
   "end_reading_time": "📖 {minutes} دقیقه مطالعه",
   "end_fate_summary": "🎲 تاس‌های تقدیر: {count} · میانگین {average} · بهترین {best}",
   "end_achievements": "🏆 دستاوردها: {achievements}",
-  "btn_share_seed": "🔗 اشتراک‌گذاری تنظیمات"
+  "btn_share_seed": "🔗 اشتراک‌گذاری تنظیمات",
+  "btn_branch": "🌿 اینجا شاخه بگیر",
+  "branch_picker_title": "از بخشی منشأ بگیر",
+  "branch_created": "شاخه از بخش {seq} ساخته شد.",
+  "branch_empty": "هیچ بخشی برای منشأ وجود ندارد.",
+  "branch_invalid": "این بخش در دسترس نیست."
 }

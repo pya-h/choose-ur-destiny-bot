@@ -30,12 +30,12 @@ from destinies.story.context import (
     codex_with_facts,
     empty_codex,
     facts_from_codex,
-    meta_from_json,
+    merge_facts,
     narrator_texts,
+    rebuild_checkpoint,
 )
 from destinies.story.genres import genre_label
 from destinies.story.models import (
-    MAX_CODEX_FACTS,
     Difficulty,
     ProviderModel,
     Story,
@@ -263,7 +263,7 @@ class StoryEngine:
             MetaStatus.ENDED: StoryStatus.ENDED,
             MetaStatus.GAME_OVER: StoryStatus.GAME_OVER,
         }.get(meta.status, StoryStatus.ACTIVE)
-        facts = _merged_facts(facts_from_codex(story.codex_json), meta.facts)
+        facts = merge_facts(facts_from_codex(story.codex_json), meta.facts)
         effective_synopsis = meta.synopsis or story.synopsis
         state = replace(
             story,
@@ -315,7 +315,7 @@ class StoryEngine:
 
         removed = [turn for turn in turns if turn.seq >= first_seq]
         remaining = [turn for turn in turns if turn.seq < first_seq]
-        synopsis, codex_json, state_json = _rebuild_checkpoint(remaining)
+        synopsis, codex_json, state_json = rebuild_checkpoint(remaining)
         removed_narrator = [turn for turn in removed if turn.kind in _NARRATOR_KINDS]
         state = replace(
             story,
@@ -522,30 +522,6 @@ def _roll_d20() -> int:
 
 def _narrator_count(turns: Sequence[Turn]) -> int:
     return sum(turn.kind in _NARRATOR_KINDS for turn in turns)
-
-
-def _merged_facts(existing: Sequence[str], new: Sequence[str]) -> list[str]:
-    merged = list(existing)
-    for fact in new:
-        if fact not in merged:
-            merged.append(fact)
-    return merged[-MAX_CODEX_FACTS:]
-
-
-def _rebuild_checkpoint(turns: Sequence[Turn]) -> tuple[str, str, str]:
-    """Replay remaining narrator checkpoints to restore synopsis, canon and hero state."""
-    synopsis = ""
-    facts: list[str] = []
-    hero_state = empty_state()
-    for turn in turns:
-        if turn.kind not in _NARRATOR_KINDS:
-            continue
-        meta = meta_from_json(turn.meta_json)
-        synopsis = meta.synopsis or synopsis
-        facts = _merged_facts(facts, meta.facts)
-        if meta.state is not None:
-            hero_state = merge_state(hero_state, meta.state)
-    return synopsis, codex_with_facts(facts), state_to_json(hero_state)
 
 
 def _word_count(text: str) -> int:

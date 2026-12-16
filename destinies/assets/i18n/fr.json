@@ -254,5 +254,10 @@
   "end_reading_time": "📖 {minutes} min de lecture",
   "end_fate_summary": "🎲 Jets du destin : {count} · moyenne {average} · meilleur {best}",
   "end_achievements": "🏆 Succès : {achievements}",
-  "btn_share_seed": "🔗 Partager cette configuration"
+  "btn_share_seed": "🔗 Partager cette configuration",
+  "btn_branch": "🌿 Créer une branche ici",
+  "branch_picker_title": "Choisissez une section à partir de laquelle créer",
+  "branch_created": "Branche créée depuis la section {seq}.",
+  "branch_empty": "Aucune section à choisir.",
+  "branch_invalid": "Cette section n’est pas disponible."
 }

@@ -205,6 +205,8 @@ class Story:
     ended_at: datetime | None
     fate_dice: bool = False
     state_json: str = "{}"
+    parent_story_id: str | None = None
+    forked_at_seq: int | None = None
 
 
 @dataclass(frozen=True, slots=True)

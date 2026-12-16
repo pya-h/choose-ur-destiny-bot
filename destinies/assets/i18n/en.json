@@ -254,5 +254,10 @@
   "end_reading_time": "📖 {minutes} min read",
   "end_fate_summary": "🎲 Fate rolls: {count} · average {average} · best {best}",
   "end_achievements": "🏆 Achievements: {achievements}",
-  "btn_share_seed": "🔗 Share setup"
+  "btn_share_seed": "🔗 Share setup",
+  "btn_branch": "🌿 Branch here",
+  "branch_picker_title": "Branch from a section",
+  "branch_created": "Branch created from section {seq}.",
+  "branch_empty": "No sections to branch from.",
+  "branch_invalid": "That section is not available."
 }

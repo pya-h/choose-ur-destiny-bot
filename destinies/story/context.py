@@ -15,6 +15,7 @@ from destinies.llm.prompts import build_opening_messages, build_turn_messages
 from destinies.llm.tokens import estimate_tokens
 from destinies.llm.types import ChatRequest
 from destinies.story.models import MAX_CODEX_FACTS, Story, Turn, TurnKind
+from destinies.story.state import empty_state, merge_state, state_to_json
 
 _TURN_OVERHEAD_TOKENS = 16
 
@@ -85,6 +86,36 @@ def facts_from_codex(codex_json: str) -> tuple[str, ...]:
     if not isinstance(facts, list):
         return ()
     return tuple(fact for fact in cast("list[object]", facts) if isinstance(fact, str))
+
+
+def merge_facts(existing: Sequence[str], new: Sequence[str]) -> list[str]:
+    merged = list(existing)
+    for fact in new:
+        if fact not in merged:
+            merged.append(fact)
+    return merged[-MAX_CODEX_FACTS:]
+
+
+def rebuild_checkpoint(turns: Sequence[Turn]) -> tuple[str, str, str]:
+    """Replay narrator checkpoints to restore synopsis, canon and hero state."""
+    synopsis = ""
+    facts: list[str] = []
+    hero_state = empty_state()
+    for turn in turns:
+        if turn.kind not in {TurnKind.NARRATOR, TurnKind.OPENING}:
+            continue
+        meta = meta_from_json(turn.meta_json)
+        synopsis = meta.synopsis or synopsis
+        facts = merge_facts(facts, meta.facts)
+        if meta.state is not None:
+            hero_state = merge_state(hero_state, meta.state)
+    return synopsis, codex_with_facts(facts), state_to_json(hero_state)
+
+
+def checkpoint_metrics(turns: Sequence[Turn]) -> tuple[int, int]:
+    sections = [turn for turn in turns if turn.kind in {TurnKind.NARRATOR, TurnKind.OPENING}]
+    words = sum(len(turn.text.split()) for turn in sections)
+    return len(sections), words
 
 
 def meta_from_json(raw: str | None) -> DestinyMeta:

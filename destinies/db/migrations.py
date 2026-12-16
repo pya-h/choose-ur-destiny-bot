@@ -168,6 +168,11 @@ _SCHEMA_V9: tuple[str, ...] = (
     """,
 )
 
+_SCHEMA_V10: tuple[str, ...] = (
+    "ALTER TABLE stories ADD COLUMN parent_story_id TEXT",
+    "ALTER TABLE stories ADD COLUMN forked_at_seq INTEGER",
+)
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(version=1, statements=_SCHEMA_V1),
     Migration(version=2, statements=_SCHEMA_V2),
@@ -178,6 +183,7 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(version=7, statements=_SCHEMA_V7),
     Migration(version=8, statements=_SCHEMA_V8),
     Migration(version=9, statements=_SCHEMA_V9),
+    Migration(version=10, statements=_SCHEMA_V10),
 )
 
 

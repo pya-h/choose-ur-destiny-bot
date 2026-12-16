@@ -38,3 +38,12 @@ def timestamp(row: sqlite3.Row, column: str) -> datetime:
 def optional_timestamp(row: sqlite3.Row, column: str) -> datetime | None:
     value = optional_text(row, column)
     return None if value is None else from_iso(value)
+
+
+def optional_integer(row: sqlite3.Row, column: str) -> int | None:
+    value: object = row[column]
+    if value is None:
+        return None
+    if not isinstance(value, int):
+        raise TypeError(f"column {column!r} is not an integer")
+    return value

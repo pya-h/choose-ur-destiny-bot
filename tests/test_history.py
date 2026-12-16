@@ -8,6 +8,7 @@ import pytest
 from destinies.bot.i18n import translator_for
 from destinies.bot.routers.history import (
     PAGE_SIZE,
+    _branch_picker,  # pyright: ignore[reportPrivateUsage]
     _decode_cursor,  # pyright: ignore[reportPrivateUsage]
     _encode_cursor,  # pyright: ignore[reportPrivateUsage]
     _read_full,  # pyright: ignore[reportPrivateUsage]
@@ -182,12 +183,32 @@ async def test_story_view_buttons_and_content(repository: Repository) -> None:
     assert {
         TR.t("btn_continue"),
         TR.t("btn_recap"),
+        TR.t("btn_branch"),
         TR.t("read_full_story"),
         TR.t("btn_export"),
         TR.t("btn_delete"),
     } <= labels
     data = {button.callback_data for button in buttons}
     assert f"1.menu.continue.{story.id}" in data
+
+
+async def test_branch_picker_lists_section_boundaries(repository: Repository) -> None:
+    await repository.upsert_user(1, "p", "P", NOW)
+    story = _story("s1", status=StoryStatus.ACTIVE)
+    await _make(repository, story)
+    await repository.append_turn(story.id, 1, TurnKind.OPENING, "Opening words.", None, NOW)
+    await repository.append_turn(story.id, 2, TurnKind.ACTION, "I look.", None, NOW)
+    await repository.append_turn(story.id, 3, TurnKind.NARRATOR, "The door opens.", None, NOW)
+    target, sent = make_message()
+
+    await _branch_picker(target, TR, _user(), repository, story.id)
+
+    rendered = sent[-1]["text"]
+    assert TR.t("branch_picker_title") in rendered
+    buttons = [button for row in sent[-1]["reply_markup"].inline_keyboard for button in row]
+    assert {button.text for button in buttons} == {"1", "3"}
+    data = {button.callback_data for button in buttons}
+    assert {f"1.story.branch_pick.s1.{seq}" for seq in (1, 3)} == data
 
 
 async def test_continue_switches_to_the_chosen_active_story(repository: Repository) -> None:

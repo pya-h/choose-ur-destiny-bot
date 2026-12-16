@@ -254,5 +254,10 @@
   "end_reading_time": "📖 {minutes} min de lectura",
   "end_fate_summary": "🎲 Tiradas del destino: {count} · media {average} · mejor {best}",
   "end_achievements": "🏆 Logros: {achievements}",
-  "btn_share_seed": "🔗 Compartir esta configuración"
+  "btn_share_seed": "🔗 Compartir esta configuración",
+  "btn_branch": "🌿 Ramificar aquí",
+  "branch_picker_title": "Elige una parte de la cual partir",
+  "branch_created": "Rama creada desde la parte {seq}.",
+  "branch_empty": "No hay partes para elegir.",
+  "branch_invalid": "Esa parte no está disponible."
 }

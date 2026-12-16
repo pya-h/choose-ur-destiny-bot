@@ -254,5 +254,10 @@
   "end_reading_time": "📖 {minutes} min leestijd",
   "end_fate_summary": "🎲 Lootworpen: {count} · gemiddeld {average} · beste {best}",
   "end_achievements": "🏆 Prestaties: {achievements}",
-  "btn_share_seed": "🔗 Deel deze opzet"
+  "btn_share_seed": "🔗 Deel deze opzet",
+  "btn_branch": "🌿 Kies een deel",
+  "branch_picker_title": "Kies een deel om te maken",
+  "branch_created": "Vertak gemaakt van deel {seq}.",
+  "branch_empty": "Geen delen om te maken.",
+  "branch_invalid": "Dit deel is niet beschikbaar."
 }

@@ -198,3 +198,36 @@ def test_limits_json_rejects_unknown_keys() -> None:
 
     with pytest.raises(ConfigurationError, match="unknown limit"):
         settings.limits_for(ProviderName.GROQ)
+
+
+def test_reasoning_models_get_a_reserve_and_groq_gets_low_effort() -> None:
+    registry = build_model_registry(
+        settings_with(
+            groq_api_key="key",
+            groq_models=["openai/gpt-oss-120b", "qwen/qwen3.8-27b"],
+            llm_extra_body_json='{"groq":{"top_p":0.9}}',
+        )
+    )
+
+    reasoning = registry.get(ProviderModel("groq", "openai/gpt-oss-120b"))
+    plain = registry.get(ProviderModel("groq", "qwen/qwen3.8-27b"))
+    assert reasoning is not None
+    assert plain is not None
+    assert reasoning.spec.reasoning_reserve_tokens > 0
+    assert reasoning.spec.extra_body == {"reasoning_effort": "low", "top_p": 0.9}
+    assert plain.spec.reasoning_reserve_tokens == 0
+    assert plain.spec.extra_body == {"top_p": 0.9}
+
+
+def test_owner_extra_body_overrides_the_reasoning_default() -> None:
+    registry = build_model_registry(
+        settings_with(
+            groq_api_key="key",
+            groq_models=["openai/gpt-oss-120b"],
+            llm_extra_body_json='{"groq":{"reasoning_effort":"medium"}}',
+        )
+    )
+
+    spec = registry.get(ProviderModel("groq", "openai/gpt-oss-120b"))
+    assert spec is not None
+    assert spec.spec.extra_body == {"reasoning_effort": "medium"}

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from pathlib import Path
 from typing import Annotated, Self, cast
@@ -36,6 +36,7 @@ class ProviderDefaults:
     rpd: int
     tpm: int
     supports_models_endpoint: bool = True
+    model_list_url: str | None = None
 
 
 # limits checked 2026-12-10; 0 means "no known limit"
@@ -68,6 +69,10 @@ _PROVIDER_DEFAULTS: Mapping[ProviderName, ProviderDefaults] = {
         rpd=0,
         tpm=0,
         supports_models_endpoint=False,
+        model_list_url=(
+            "https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/models/search"
+            "?task=Text%20Generation&per_page=100"
+        ),
     ),
     ProviderName.OLLAMA: ProviderDefaults(
         base_url="http://127.0.0.1:11434/v1",
@@ -100,6 +105,33 @@ class ProviderSpec:
     supports_models_endpoint: bool = True
     include_usage: bool = True
     extra_body: Mapping[str, object] = field(default_factory=dict[str, object])
+    model_list_url: str | None = None
+    reasoning_reserve_tokens: int = 0
+
+
+# hidden reasoning is billed against max_tokens, so these models need room before the prose
+_REASONING_RESERVE_TOKENS = 1_024
+_REASONING_MODELS: Mapping[ProviderName, frozenset[str]] = {
+    ProviderName.GROQ: frozenset({"openai/gpt-oss-20b", "openai/gpt-oss-120b"}),
+    ProviderName.OPENROUTER: frozenset(
+        {
+            "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+            "nvidia/nemotron-3-ultra-550b-a55b:free",
+        }
+    ),
+    ProviderName.CLOUDFLARE: frozenset(
+        {
+            "@cf/openai/gpt-oss-120b",
+            "@cf/openai/gpt-oss-20b",
+            "@cf/deepseek-ai/deepseek-r1-distill-qwen-32b",
+            "@cf/qwen/qwq-32b",
+        }
+    ),
+}
+# groq documents reasoning_effort for gpt-oss; its other models reject the field
+_LOW_EFFORT_MODELS: Mapping[ProviderName, frozenset[str]] = {
+    ProviderName.GROQ: frozenset({"openai/gpt-oss-20b", "openai/gpt-oss-120b"}),
+}
 
 
 class Settings(BaseSettings):
@@ -338,7 +370,14 @@ def build_model_registry(settings: Settings) -> ModelRegistry:
             if model in seen:
                 continue
             seen.add(model)
-            models.append(RegisteredModel(ProviderModel(provider.value, model), spec))
+            extra_body = dict(_default_extra_body(provider, model))
+            extra_body.update(spec.extra_body)
+            model_spec = replace(
+                spec,
+                extra_body=extra_body,
+                reasoning_reserve_tokens=_reasoning_reserve_for(provider, model),
+            )
+            models.append(RegisteredModel(ProviderModel(provider.value, model), model_spec))
     if not models:
         raise ConfigurationError(
             "no usable LLM provider: set an API key and its model list in .env"
@@ -368,6 +407,9 @@ def _provider_spec(settings: Settings, provider: ProviderName) -> ProviderSpec |
         return None
     defaults = _PROVIDER_DEFAULTS[provider]
     overrides = settings.limits_for(provider)
+    model_list_url = defaults.model_list_url
+    if provider is ProviderName.CLOUDFLARE and model_list_url is not None:
+        model_list_url = model_list_url.format(account_id=settings.cloudflare_account_id)
     return ProviderSpec(
         name=provider.value,
         base_url=base_url,
@@ -380,4 +422,16 @@ def _provider_spec(settings: Settings, provider: ProviderName) -> ProviderSpec |
         supports_models_endpoint=defaults.supports_models_endpoint,
         include_usage=provider is not ProviderName.CLOUDFLARE,
         extra_body=settings.extra_body_for(provider),
+        model_list_url=model_list_url,
     )
+
+
+def _default_extra_body(provider: ProviderName, model: str) -> Mapping[str, object]:
+    if model in _LOW_EFFORT_MODELS.get(provider, frozenset()):
+        return {"reasoning_effort": "low"}
+    return {}
+
+
+def _reasoning_reserve_for(provider: ProviderName, model: str) -> int:
+    is_reasoning = model in _REASONING_MODELS.get(provider, frozenset())
+    return _REASONING_RESERVE_TOKENS if is_reasoning else 0

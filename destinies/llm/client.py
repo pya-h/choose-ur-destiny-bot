@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from collections.abc import AsyncGenerator, Iterator
 from typing import Protocol, cast
 
@@ -20,6 +21,7 @@ from destinies.llm.errors import (
 from destinies.llm.types import (
     ChatMessage,
     ChatRequest,
+    ReasoningDelta,
     StreamEvent,
     TextDelta,
     TokenUsage,
@@ -29,6 +31,15 @@ from destinies.llm.types import (
 _DONE = "[DONE]"
 _MAX_ERROR_BODY = 300
 _WRITE_TIMEOUT_SECONDS = 30.0
+_MAX_CATALOG_BYTES = 5_000_000
+_MAX_CATALOG_PAGES = 20
+_CLOUDFLARE_PAGE_SIZE = 100
+# catalog ids that are speech, image, embedding or safety models, never story narrators
+_NON_CHAT_MODEL = re.compile(
+    r"whisper|tts|transcribe|embed|guard|safeguard|orpheus|imagen|image|veo|lyria|"
+    r"banana|robotics|live|audio|aqa|computer-use",
+    re.IGNORECASE,
+)
 
 
 class LlmClient(Protocol):
@@ -132,6 +143,41 @@ class OpenAICompatibleClient:
         except httpx.HTTPError as exc:
             raise ProviderStreamError(spec.name, f"probe failed: {exc}") from exc
 
+    async def list_models(self, spec: ProviderSpec) -> tuple[str, ...]:
+        """Fetch chat-capable catalog entries, limiting response size and elapsed time."""
+        url = spec.model_list_url or f"{spec.base_url.rstrip('/')}/models"
+        # openrouter's catalog is public; sending the key there would only widen its exposure
+        headers = {} if spec.name == "openrouter" else _auth_headers(spec)
+        model_ids: list[str] = []
+        total_bytes = 0
+        page_count = _MAX_CATALOG_PAGES if spec.name == "cloudflare" else 1
+        try:
+            async with asyncio.timeout(self._probe_timeout):
+                for page in range(1, page_count + 1):
+                    params = {"page": page} if spec.name == "cloudflare" else None
+                    async with self._client.stream(
+                        "GET", url, headers=headers, params=params
+                    ) as response:
+                        if response.status_code >= 400:
+                            raise ProviderHTTPError(
+                                spec.name, response.status_code, "model catalog request failed"
+                            )
+                        raw = await _read_bounded(
+                            response, _MAX_CATALOG_BYTES - total_bytes, spec.name
+                        )
+                    total_bytes += len(raw)
+                    page_ids = _parse_catalog_models(spec.name, raw)
+                    model_ids.extend(page_ids)
+                    if spec.name != "cloudflare" or len(page_ids) < _CLOUDFLARE_PAGE_SIZE:
+                        break
+        except TimeoutError as exc:
+            raise ProviderTimeoutError(spec.name, "model catalog request timed out") from exc
+        except httpx.TimeoutException as exc:
+            raise ProviderTimeoutError(spec.name, "model catalog request timed out") from exc
+        except httpx.HTTPError as exc:
+            raise ProviderStreamError(spec.name, f"model catalog request failed: {exc}") from exc
+        return tuple(dict.fromkeys(model_ids))
+
 
 _CORE_FIELDS = frozenset(
     {"model", "messages", "stream", "temperature", "max_tokens", "stream_options"}
@@ -232,6 +278,11 @@ def _parse_payload(provider: str, payload: str) -> Iterator[StreamEvent]:
                 inner_refusal = delta.get("refusal")
                 if isinstance(inner_refusal, str) and inner_refusal:
                     raise ProviderRefusalError(provider, inner_refusal[:_MAX_ERROR_BODY])
+                for key in ("reasoning", "reasoning_content"):
+                    reasoning = delta.get(key)
+                    if isinstance(reasoning, str) and reasoning:
+                        yield ReasoningDelta()
+                        break
                 content = delta.get("content")
                 if isinstance(content, str) and content:
                     yield TextDelta(content)
@@ -245,6 +296,73 @@ def _parse_payload(provider: str, payload: str) -> Iterator[StreamEvent]:
                 total_tokens=_optional_int(usage.get("total_tokens")),
             )
         )
+
+
+async def _read_bounded(response: httpx.Response, remaining_bytes: int, provider: str) -> bytes:
+    chunks: list[bytes] = []
+    size = 0
+    async for chunk in response.aiter_bytes():
+        size += len(chunk)
+        if size > remaining_bytes:
+            raise ProviderStreamError(provider, "model catalog exceeded the 5 MB limit")
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def _parse_catalog_models(provider: str, raw: bytes) -> tuple[str, ...]:
+    try:
+        document: object = json.loads(raw.decode("utf-8", "replace"))
+    except ValueError as exc:
+        raise ProviderStreamError(provider, "malformed model catalog response") from exc
+    root = _as_mapping(document)
+    if root is None:
+        raise ProviderStreamError(provider, "model catalog response is not an object")
+    items = root.get("result") if provider == "cloudflare" else root.get("data")
+    if not isinstance(items, list):
+        raise ProviderStreamError(provider, "model catalog response has no model list")
+
+    identifiers: list[str] = []
+    for raw_item in cast("list[object]", items):
+        item = _as_mapping(raw_item)
+        if item is None or not _is_chat_catalog_item(provider, item):
+            continue
+        identifier = item.get("name") if provider == "cloudflare" else item.get("id")
+        if isinstance(identifier, str) and identifier and not _NON_CHAT_MODEL.search(identifier):
+            identifiers.append(identifier.removeprefix("models/"))
+    return tuple(identifiers)
+
+
+def _is_chat_catalog_item(provider: str, item: dict[str, object]) -> bool:
+    if provider == "cloudflare":
+        task = item.get("task")
+        return isinstance(task, str) and task.casefold() == "text generation"
+    if provider == "openrouter":
+        identifier = item.get("id")
+        architecture = _as_mapping(item.get("architecture"))
+        return (
+            isinstance(identifier, str)
+            and identifier.endswith(":free")
+            and architecture is not None
+            and _has_text_output(architecture)
+        )
+    methods = item.get("supportedGenerationMethods")
+    if isinstance(methods, list):
+        return "generateContent" in methods
+    task = item.get("task")
+    if isinstance(task, str):
+        return task.casefold() == "text generation"
+    return True
+
+
+def _has_text_output(architecture: dict[str, object]) -> bool:
+    modalities = architecture.get("output_modalities")
+    if isinstance(modalities, list):
+        return any(
+            isinstance(item, str) and item.casefold() == "text"
+            for item in cast("list[object]", modalities)
+        )
+    modality = architecture.get("modality")
+    return isinstance(modality, str) and "text" in modality.split("->")[-1].casefold()
 
 
 def _stream_error_message(error: object) -> str:

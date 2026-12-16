@@ -110,6 +110,14 @@ The LLM layer is one OpenAI-compatible client; providers are configuration.
 | Cloudflare Workers AI | `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID` | Says it does not train on content; good privacy fallback |
 | Ollama | none | Local and private, unlimited, but needs your machine/GPU |
 
+`.env.example` lists every free chat model of each provider, so a model ID can
+be copied into `.env`. `python -m destinies --list-models` fetches the current
+list from each configured provider. **OpenCode Zen is not supported**: its free
+models are reserved for the OpenCode app.
+
+Reasoning models (gpt-oss, the Nemotron reasoning models, QwQ) get extra output
+room for their hidden reasoning, and Groq's gpt-oss is asked for low effort.
+
 `Auto` walks the provider order on 429/5xx/timeout and records which model
 answered. A pinned model in Settings is tried first, then the chain once; the
 pinned preference is never silently changed.
@@ -143,6 +151,7 @@ Without Telegram or provider keys:
 ```sh
 uv run python -m destinies --dry-run      # one scripted story against a fake provider
 uv run python -m destinies --healthcheck  # config, provider key presence, DB read/write
+uv run python -m destinies --list-models  # free chat model IDs from each configured provider
 ```
 
 `--healthcheck` exits non-zero when a check fails, so it doubles as a deployment

@@ -8,19 +8,22 @@ import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TextIO
+from typing import Protocol, TextIO
 
 from destinies import __version__
 from destinies.bot.app import run_bot
 from destinies.config import (
     ConfigurationError,
     ProviderName,
+    ProviderSpec,
     Settings,
     build_model_registry,
 )
 from destinies.db.connection import Database
 from destinies.db.migrations import apply_migrations
 from destinies.db.rows import integer
+from destinies.llm.client import OpenAICompatibleClient
+from destinies.llm.errors import LlmError
 from destinies.llm.fake import fake_setup
 from destinies.llm.health import HealthRegistry
 from destinies.llm.ratelimit import RateLimiter
@@ -33,6 +36,13 @@ from destinies.logging_setup import setup_logging
 class CliOptions:
     dry_run: bool
     healthcheck: bool
+    list_models: bool = False
+
+
+class ModelCatalog(Protocol):
+    async def list_models(self, spec: ProviderSpec) -> tuple[str, ...]: ...
+
+    async def aclose(self) -> None: ...
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -52,6 +62,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="check configuration, database access and provider key presence, then exit",
     )
+    modes.add_argument(
+        "--list-models",
+        action="store_true",
+        help="fetch chat model IDs from configured provider catalogs",
+    )
     return parser
 
 
@@ -60,6 +75,7 @@ def parse_args(argv: Sequence[str] | None = None) -> CliOptions:
     return CliOptions(
         dry_run=bool(namespace.dry_run),
         healthcheck=bool(namespace.healthcheck),
+        list_models=bool(namespace.list_models),
     )
 
 
@@ -73,6 +89,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         settings = Settings()
         setup_logging(settings.log_level, settings.log_format, settings.secret_values())
         return run_healthcheck(settings, sys.stdout)
+    if options.list_models:
+        settings = Settings()
+        setup_logging(settings.log_level, settings.log_format, settings.secret_values())
+        return asyncio.run(list_configured_models(settings, sys.stdout))
     try:
         asyncio.run(run_bot())
     except ConfigurationError as error:
@@ -120,6 +140,47 @@ def run_healthcheck(settings: Settings, out: TextIO) -> int:
         return 1
     out.write("healthcheck: OK\n")
     return 0
+
+
+async def list_configured_models(
+    settings: Settings,
+    out: TextIO,
+    *,
+    client: ModelCatalog | None = None,
+) -> int:
+    try:
+        registry = build_model_registry(settings)
+    except ConfigurationError as error:
+        out.write(f"catalog: FAIL - {error}\n")
+        return 2
+
+    owns_client = client is None
+    catalog = (
+        client
+        if client is not None
+        else OpenAICompatibleClient(
+            connect_timeout=settings.llm_connect_timeout_seconds,
+            read_timeout=settings.llm_read_timeout_seconds,
+            total_timeout=settings.llm_total_timeout_seconds,
+            probe_timeout=settings.health_probe_timeout_seconds,
+        )
+    )
+    provider_specs = {item.ref.provider: item.spec for item in registry.models}
+    failures = 0
+    try:
+        for provider, spec in provider_specs.items():
+            try:
+                models = await catalog.list_models(spec)
+            except LlmError as error:
+                out.write(f"{provider}: FAIL - {error}\n")
+                failures += 1
+            else:
+                listing = ", ".join(models) if models else "(no free chat models)"
+                out.write(f"{provider}: {listing}\n")
+    finally:
+        if owns_client:
+            await catalog.aclose()
+    return 1 if failures else 0
 
 
 async def _check_database(path: Path) -> None:

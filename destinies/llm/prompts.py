@@ -114,9 +114,13 @@ def build_turn_messages(
     return tuple(messages)
 
 
-def max_tokens_for(length: SectionLength, configured: int) -> int:
-    """Leave room for the meta trailer: two tokens per requested word, with a floor."""
-    return max(configured, length.word_range[1] * 2)
+def max_tokens_for(
+    length: SectionLength, configured: int, *, reasoning_reserve_tokens: int = 0
+) -> int:
+    """Reserve output room for prose, reasoning models, and the meta trailer."""
+    if reasoning_reserve_tokens < 0:
+        raise ValueError("reasoning reserve must not be negative")
+    return max(configured, length.word_range[1] * 2) + reasoning_reserve_tokens
 
 
 def _system_prompt(story: Story) -> str:

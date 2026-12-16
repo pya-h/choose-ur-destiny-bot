@@ -42,8 +42,13 @@ class TextDelta:
 
 
 @dataclass(frozen=True, slots=True)
+class ReasoningDelta:
+    """Signal hidden model activity without carrying reasoning text into the story."""
+
+
+@dataclass(frozen=True, slots=True)
 class UsageReport:
     usage: TokenUsage
 
 
-type StreamEvent = StreamStarted | TextDelta | UsageReport
+type StreamEvent = StreamStarted | TextDelta | ReasoningDelta | UsageReport

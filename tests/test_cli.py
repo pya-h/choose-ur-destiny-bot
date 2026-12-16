@@ -146,3 +146,36 @@ def test_main_healthcheck_wires_settings(monkeypatch: pytest.MonkeyPatch, tmp_pa
     monkeypatch.setattr("destinies.cli.setup_logging", no_logging)
 
     assert main(["--healthcheck"]) == 0
+
+
+async def test_list_models_prints_each_provider_and_reports_failures() -> None:
+    from destinies.cli import list_configured_models
+    from destinies.config import ProviderSpec
+    from destinies.llm.errors import ProviderHTTPError
+
+    class FakeCatalog:
+        closed = False
+
+        async def list_models(self, spec: ProviderSpec) -> tuple[str, ...]:
+            if spec.name == "groq":
+                raise ProviderHTTPError("groq", 401, "bad key")
+            return ("gemini-3.6-flash",)
+
+        async def aclose(self) -> None:
+            self.closed = True
+
+    catalog = FakeCatalog()
+    out = io.StringIO()
+    settings = settings_with(gemini_api_key=SecretStr("k"), groq_api_key=SecretStr("k"))
+
+    assert await list_configured_models(settings, out, client=catalog) == 1
+
+    rendered = out.getvalue()
+    assert "gemini: gemini-3.6-flash" in rendered
+    assert "groq: FAIL" in rendered
+    assert "k\n" not in rendered
+    assert catalog.closed is False
+
+
+def test_list_models_is_a_cli_mode() -> None:
+    assert parse_args(["--list-models"]).list_models is True

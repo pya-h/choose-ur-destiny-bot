@@ -53,6 +53,9 @@ def engine_config(settings: Settings, registry: ModelRegistry) -> EngineConfig:
         context_tokens=smallest_context_tokens(registry),
         base_output_tokens=settings.max_output_tokens,
         context_turns=settings.context_turns,
+        reasoning_reserve_tokens=max(
+            (item.spec.reasoning_reserve_tokens for item in registry.models), default=0
+        ),
     )
 
 

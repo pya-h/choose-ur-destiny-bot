@@ -59,6 +59,7 @@ class EngineConfig:
     context_tokens: int
     base_output_tokens: int = 600
     context_turns: int = 8
+    reasoning_reserve_tokens: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -312,7 +313,11 @@ class StoryEngine:
     def _planner(self, story: Story) -> ContextPlanner:
         return ContextPlanner(
             context_tokens=self._config.context_tokens,
-            output_tokens=max_tokens_for(story.section_length, self._config.base_output_tokens),
+            output_tokens=max_tokens_for(
+                story.section_length,
+                self._config.base_output_tokens,
+                reasoning_reserve_tokens=self._config.reasoning_reserve_tokens,
+            ),
             context_turns=self._config.context_turns,
         )
 

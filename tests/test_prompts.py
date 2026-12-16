@@ -113,3 +113,11 @@ def test_more_than_twelve_facts_are_rendered_up_to_capacity() -> None:
     assert "fact 49" in bible
     rendered_facts = [line for line in bible.splitlines() if line.startswith('- "fact ')]
     assert len(rendered_facts) == MAX_CODEX_FACTS
+
+
+def test_max_tokens_adds_the_reasoning_reserve() -> None:
+    from destinies.llm.prompts import max_tokens_for
+    from destinies.story.models import SectionLength
+
+    plain = max_tokens_for(SectionLength.SHORT, 600)
+    assert max_tokens_for(SectionLength.SHORT, 600, reasoning_reserve_tokens=1_024) == plain + 1_024

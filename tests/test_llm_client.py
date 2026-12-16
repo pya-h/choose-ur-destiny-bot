@@ -1,5 +1,6 @@
 import json
 from collections.abc import AsyncGenerator
+from dataclasses import replace
 
 import httpx
 import pytest
@@ -16,6 +17,7 @@ from destinies.llm.errors import (
 from destinies.llm.types import (
     ChatMessage,
     ChatRequest,
+    ReasoningDelta,
     StreamEvent,
     TextDelta,
     UsageReport,
@@ -367,3 +369,103 @@ async def test_delta_refusal_field_raises_provider_refusal(client: OpenAICompati
         )
         with pytest.raises(ProviderRefusalError, match="no"):
             await _collect(client, spec)
+
+
+async def test_reasoning_chunks_signal_activity_without_story_text(
+    client: OpenAICompatibleClient,
+) -> None:
+    spec = provider_spec("groq")
+    reasoning = json.dumps({"choices": [{"delta": {"reasoning": "thinking about doors"}}]})
+
+    async with respx.mock:
+        respx.post(f"{spec.base_url}/chat/completions").mock(
+            return_value=httpx.Response(200, content=_sse(reasoning, _delta("The door"), "[DONE]"))
+        )
+        events = await _collect(client, spec)
+
+    assert any(isinstance(event, ReasoningDelta) for event in events)
+    texts = [event.text for event in events if isinstance(event, TextDelta)]
+    assert texts == ["The door"]
+
+
+async def test_openrouter_catalog_lists_only_free_text_models_without_the_key(
+    client: OpenAICompatibleClient,
+) -> None:
+    spec = replace(provider_spec("openrouter"), model_list_url="https://openrouter.test/models")
+    catalog = {
+        "data": [
+            {"id": "z-ai/glm-5.3:free", "architecture": {"output_modalities": ["text"]}},
+            {"id": "z-ai/glm-5.3", "architecture": {"output_modalities": ["text"]}},
+            {"id": "acme/painter:free", "architecture": {"output_modalities": ["image"]}},
+        ]
+    }
+
+    async with respx.mock:
+        route = respx.get("https://openrouter.test/models").mock(
+            return_value=httpx.Response(200, json=catalog)
+        )
+        models = await client.list_models(spec)
+
+    assert models == ("z-ai/glm-5.3:free",)
+    assert "authorization" not in route.calls.last.request.headers
+
+
+async def test_catalog_drops_speech_image_and_embedding_models(
+    client: OpenAICompatibleClient,
+) -> None:
+    spec = provider_spec("gemini")
+    catalog = {
+        "data": [
+            {"id": "models/gemini-3.6-flash"},
+            {"id": "models/gemini-3.8-flash-tts"},
+            {"id": "models/gemini-embedding-2"},
+            {"id": "models/gemini-nano-banana-3"},
+        ]
+    }
+
+    async with respx.mock:
+        route = respx.get(f"{spec.base_url}/models").mock(
+            return_value=httpx.Response(200, json=catalog)
+        )
+        models = await client.list_models(spec)
+
+    assert models == ("gemini-3.6-flash",)
+    assert route.calls.last.request.headers["authorization"] == "Bearer test-key"
+
+
+async def test_cloudflare_catalog_follows_pages(client: OpenAICompatibleClient) -> None:
+    spec = replace(provider_spec("cloudflare"), model_list_url="https://cf.test/models")
+    first = {
+        "result": [
+            {"name": f"@cf/acme/m{index}", "task": "Text Generation"} for index in range(100)
+        ]
+    }
+    second = {
+        "result": [
+            {"name": "@cf/acme/last", "task": "Text Generation"},
+            {"name": "@cf/acme/ears", "task": "Automatic Speech Recognition"},
+        ]
+    }
+
+    async with respx.mock:
+        respx.get("https://cf.test/models", params={"page": 1}).mock(
+            return_value=httpx.Response(200, json=first)
+        )
+        respx.get("https://cf.test/models", params={"page": 2}).mock(
+            return_value=httpx.Response(200, json=second)
+        )
+        models = await client.list_models(spec)
+
+    assert len(models) == 101
+    assert models[-1] == "@cf/acme/last"
+
+
+async def test_catalog_http_error_is_typed(client: OpenAICompatibleClient) -> None:
+    spec = provider_spec("groq")
+
+    async with respx.mock:
+        respx.get(f"{spec.base_url}/models").mock(return_value=httpx.Response(401))
+        with pytest.raises(ProviderHTTPError) as info:
+            await client.list_models(spec)
+
+    assert info.value.status == 401

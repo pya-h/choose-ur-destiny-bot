@@ -13,6 +13,7 @@ from destinies.bot.routers import (
     endings,
     export,
     history,
+    inline,
     menu,
     onboarding,
     play,
@@ -117,5 +118,6 @@ def build_dispatcher(
     dispatcher.include_router(history.router)
     dispatcher.include_router(settings.router)
     dispatcher.include_router(daily.router)
+    dispatcher.include_router(inline.router)
     dispatcher.include_router(menu.router)
     return dispatcher

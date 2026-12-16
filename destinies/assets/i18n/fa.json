@@ -259,5 +259,6 @@
   "branch_picker_title": "از بخشی منشأ بگیر",
   "branch_created": "شاخه از بخش {seq} ساخته شد.",
   "branch_empty": "هیچ بخشی برای منشأ وجود ندارد.",
-  "branch_invalid": "این بخش در دسترس نیست."
+  "branch_invalid": "این بخش در دسترس نیست.",
+  "btn_play_own": "بازی خودت"
 }

@@ -259,5 +259,6 @@
   "branch_picker_title": "Branch from a section",
   "branch_created": "Branch created from section {seq}.",
   "branch_empty": "No sections to branch from.",
-  "branch_invalid": "That section is not available."
+  "branch_invalid": "That section is not available.",
+  "btn_play_own": "Play your own"
 }

@@ -259,5 +259,6 @@
   "branch_picker_title": "Elige una parte de la cual partir",
   "branch_created": "Rama creada desde la parte {seq}.",
   "branch_empty": "No hay partes para elegir.",
-  "branch_invalid": "Esa parte no está disponible."
+  "branch_invalid": "Esa parte no está disponible.",
+  "btn_play_own": "Juega tú"
 }

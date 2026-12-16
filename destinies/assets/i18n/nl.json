@@ -259,5 +259,6 @@
   "branch_picker_title": "Kies een deel om te maken",
   "branch_created": "Vertak gemaakt van deel {seq}.",
   "branch_empty": "Geen delen om te maken.",
-  "branch_invalid": "Dit deel is niet beschikbaar."
+  "branch_invalid": "Dit deel is niet beschikbaar.",
+  "btn_play_own": "Speel jezelf"
 }

@@ -259,5 +259,6 @@
   "branch_picker_title": "Choisissez une section à partir de laquelle créer",
   "branch_created": "Branche créée depuis la section {seq}.",
   "branch_empty": "Aucune section à choisir.",
-  "branch_invalid": "Cette section n’est pas disponible."
+  "branch_invalid": "Cette section n’est pas disponible.",
+  "btn_play_own": "Joue le tien"
 }

@@ -158,6 +158,57 @@ async def test_deliver_streams_and_renders_answering_model(monkeypatch: pytest.M
     assert not any("What do you do?" in item["text"] for item in sent)
 
 
+async def test_deliver_finished_sends_the_local_ending_card(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    transport = FakeTransport()
+    _patch_transport(monkeypatch, transport)
+    message, _sent = make_message()
+    finished_story = replace(_story(), status=StoryStatus.ENDED)
+    delivered: list[tuple[Story, str | None, str | None]] = []
+
+    async def fake_card(
+        target: object,
+        bot: object,
+        translator: object,
+        story: Story,
+        *,
+        repository: object = None,
+        reason: str | None = None,
+        seed_link: str | None = None,
+    ) -> None:
+        delivered.append((story, reason, seed_link))
+
+    monkeypatch.setattr(play, "send_ending_card", fake_card)
+
+    async def run(sink: object) -> TurnResult:
+        await sink(TextDelta("The end."))  # type: ignore[operator]
+        return replace(
+            _result(status=MetaStatus.ENDED),
+            story=finished_story,
+            meta=DestinyMeta(status=MetaStatus.ENDED, reason="the door closes"),
+        )
+
+    result = await play._deliver(  # pyright: ignore[reportPrivateUsage]
+        message,
+        run,  # type: ignore[arg-type]
+        translator=TR,
+        session=PlaySession(),
+        bot=cast("Bot", object()),
+        user_id=1,
+        stream_mode=StreamMode.EDIT,
+        bot_username="destinies_bot",
+    )
+
+    assert result is not None
+    assert len(delivered) == 1
+    story, reason, seed_link = delivered[0]
+    assert story.id == "s1"
+    assert reason == "the door closes"
+    assert seed_link is not None
+    assert seed_link.startswith("https://t.me/destinies_bot?start=seed_")
+
+
 async def test_deliver_invalid_shows_warning_and_does_not_claim_persisted(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

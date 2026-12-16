@@ -250,5 +250,9 @@
   "codex_inventory": "Inventaris",
   "codex_companions": "Metgezellen",
   "seed_link_line": "🔗 Deel deze opzet: {link}",
-  "seed_invalid": "Deze verhaalzaadlink is ongeldig of verlopen."
+  "seed_invalid": "Deze verhaalzaadlink is ongeldig of verlopen.",
+  "end_reading_time": "📖 {minutes} min leestijd",
+  "end_fate_summary": "🎲 Lootworpen: {count} · gemiddeld {average} · beste {best}",
+  "end_achievements": "🏆 Prestaties: {achievements}",
+  "btn_share_seed": "🔗 Deel deze opzet"
 }

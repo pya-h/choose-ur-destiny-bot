@@ -250,5 +250,9 @@
   "codex_inventory": "Inventar",
   "codex_companions": "Gefährten",
   "seed_link_line": "🔗 Diese Vorgabe teilen: {link}",
-  "seed_invalid": "Dieser Story-Seed ist ungültig oder abgelaufen."
+  "seed_invalid": "Dieser Story-Seed ist ungültig oder abgelaufen.",
+  "end_reading_time": "📖 {minutes} Min. Lesezeit",
+  "end_fate_summary": "🎲 Schicksalswürfe: {count} · Durchschnitt {average} · bester {best}",
+  "end_achievements": "🏆 Errungenschaften: {achievements}",
+  "btn_share_seed": "🔗 Diese Vorgabe teilen"
 }

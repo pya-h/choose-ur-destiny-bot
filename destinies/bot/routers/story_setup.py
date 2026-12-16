@@ -899,6 +899,7 @@ async def on_confirm(
         preferred=user.preferences.preferred,
         stream_mode=user.preferences.stream_mode,
         bot_username=bot_username,
+        repository=repository,
     )
     if result is not None and result.persisted:
         await notify_story_achievements(target, translator, repository, setup.user_id, result.story)

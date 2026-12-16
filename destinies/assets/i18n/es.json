@@ -250,5 +250,9 @@
   "codex_inventory": "Inventario",
   "codex_companions": "Compañeros",
   "seed_link_line": "🔗 Comparte esta configuración: {link}",
-  "seed_invalid": "Esa semilla de historia no es válida o ha caducado."
+  "seed_invalid": "Esa semilla de historia no es válida o ha caducado.",
+  "end_reading_time": "📖 {minutes} min de lectura",
+  "end_fate_summary": "🎲 Tiradas del destino: {count} · media {average} · mejor {best}",
+  "end_achievements": "🏆 Logros: {achievements}",
+  "btn_share_seed": "🔗 Compartir esta configuración"
 }

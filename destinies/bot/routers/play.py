@@ -24,7 +24,7 @@ from aiogram.types import (
 from destinies.bot.callbacks import decode, encode
 from destinies.bot.i18n import Translator
 from destinies.bot.reply_keyboards import enter_mode
-from destinies.bot.routers.endings import ending_keyboard, render_ending
+from destinies.bot.routers.endings import ending_keyboard, render_ending, send_ending_card
 from destinies.bot.session import DEFAULT_PLAY_CONFIG, ChatMode, PlayConfig, PlaySession
 from destinies.bot.streaming import AiogramTransport, StreamConfig, StreamingMessage, StreamRuntime
 from destinies.db.repository import Repository
@@ -121,6 +121,7 @@ async def run_opening(
     stream_mode: StreamMode = StreamMode.LIVE,
     keep_setup_title: bool = False,
     bot_username: str = "",
+    repository: Repository | None = None,
 ) -> TurnResult | None:
     async def run(sink: EventSink) -> TurnResult:
         return await engine.start_story(
@@ -138,6 +139,7 @@ async def run_opening(
         stream_mode=stream_mode,
         is_private=message.chat.type == ChatType.PRIVATE,
         bot_username=bot_username,
+        repository=repository,
     )
 
 
@@ -178,6 +180,7 @@ async def run_action(
         stream_mode=stream_mode,
         is_private=message.chat.type == ChatType.PRIVATE,
         bot_username=bot_username,
+        repository=story_repository,
     )
 
 
@@ -193,6 +196,7 @@ async def _deliver(
     stream_mode: StreamMode = StreamMode.LIVE,
     is_private: bool = True,
     bot_username: str = "",
+    repository: Repository | None = None,
 ) -> TurnResult | None:
     if session.lock.locked():
         await message.answer(translator.t("still_writing"))
@@ -303,14 +307,14 @@ async def _deliver(
             )
 
         if result is not None and result.finished:
-            await message.answer(
-                render_ending(
-                    translator,
-                    result.story,
-                    result.meta.reason,
-                    seed_link=seed_link_for_story(bot_username, result.story),
-                ),
-                reply_markup=ending_keyboard(translator, result.story.id),
+            await send_ending_card(
+                message,
+                bot,
+                translator,
+                result.story,
+                repository=repository,
+                reason=result.meta.reason,
+                seed_link=seed_link_for_story(bot_username, result.story),
             )
             await enter_mode(message, translator, session, ChatMode.FINISHED)
         elif result is not None and result.persisted:
@@ -508,6 +512,7 @@ async def on_retry(
         config=play_config,
         stream_mode=user.preferences.stream_mode,
         bot_username=bot_username,
+        repository=repository,
     )
     if result is not None and result.persisted:
         await notify_story_achievements(target, translator, repository, user.user_id, result.story)
@@ -708,13 +713,10 @@ async def on_end_confirm(
         return
     ended = await engine.end_story(story)
     if target is not None:
+        seed_link = seed_link_for_story(bot_username, ended)
         await target.answer(
-            render_ending(
-                translator,
-                ended,
-                seed_link=seed_link_for_story(bot_username, ended),
-            ),
-            reply_markup=ending_keyboard(translator, ended.id),
+            render_ending(translator, ended, seed_link=seed_link),
+            reply_markup=ending_keyboard(translator, ended.id, seed_link=seed_link),
         )
         await enter_mode(target, translator, session, ChatMode.FINISHED)
         await notify_story_achievements(target, translator, repository, user.user_id, ended)

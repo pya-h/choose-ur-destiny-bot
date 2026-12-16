@@ -84,6 +84,7 @@ async def cmd_daily(
         stream_mode=user.preferences.stream_mode,
         keep_setup_title=True,
         bot_username=bot_username,
+        repository=repository,
     )
     if result is not None and result.persisted:
         recorded = await repository.record_daily_attempt(

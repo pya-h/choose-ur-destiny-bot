@@ -83,9 +83,12 @@ class WeeklyDigestScheduler:
             stories = await self._repository.list_unfinished_stories(user.user_id)
             if not stories:
                 continue
+            # claim the week before sending: a crash mid-send must never cause a second
+            # message, and "at most one digest per week" matters more than retrying a
+            # failed nudge, so a failed send simply waits for next week
+            await self._repository.set_digest_last_sent_at(user.user_id, now)
             try:
                 await self._send_digest(user, stories)
-                await self._repository.set_digest_last_sent_at(user.user_id, now)
             except Exception:
                 logger.warning(
                     "digest send failed",

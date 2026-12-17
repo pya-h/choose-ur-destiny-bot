@@ -170,7 +170,7 @@ async def test_digest_message_lists_the_unfinished_story(repository: Repository)
     assert "Previously on The Lantern: Opening words." in text
 
 
-async def test_digest_failure_for_one_user_does_not_block_others(
+async def test_a_failed_digest_send_still_claims_the_week_and_does_not_block_others(
     repository: Repository,
 ) -> None:
     await repository.upsert_user(1, "p", "P", NOW)
@@ -184,16 +184,17 @@ async def test_digest_failure_for_one_user_does_not_block_others(
 
     assert await scheduler.run_digest(NOW) == 1
     assert [message["chat_id"] for message in bot.messages] == [2]
+    # the week is claimed before the send, so even a failed user is not retried until next week
     failed = await repository.get_user(1)
     delivered = await repository.get_user(2)
     assert failed is not None
-    assert failed.digest_last_sent_at is None
+    assert failed.digest_last_sent_at == NOW
     assert delivered is not None
     assert delivered.digest_last_sent_at == NOW
 
     bot.fail_chat_ids.clear()
-    assert await scheduler.run_digest(NOW + timedelta(minutes=1)) == 1
-    assert [message["chat_id"] for message in bot.messages] == [2, 1]
+    assert await scheduler.run_digest(NOW + timedelta(minutes=1)) == 0
+    assert [message["chat_id"] for message in bot.messages] == [2]
 
 
 async def test_the_scheduler_loop_survives_a_failing_run(
@@ -236,3 +237,27 @@ async def test_digest_recap_is_cleaned_and_capped(repository: Repository) -> Non
     recap_line = next(line for line in text.splitlines() if line.startswith("Previously on"))
     assert len(recap_line) <= len("Previously on The Lantern: ") + 180
     assert recap_line.endswith("…")
+
+
+async def test_digest_does_not_resend_when_the_send_succeeds_but_a_later_step_crashes(
+    repository: Repository,
+) -> None:
+    await repository.upsert_user(1, "p", "P", NOW)
+    await repository.create_story(_story("s1", 1, status=StoryStatus.ACTIVE, title="One"))
+    await repository.set_digest_opt_in(1, True)
+
+    class CrashAfterSendBot(FakeDigestBot):
+        async def send_message(self, **kwargs: Any) -> None:
+            await super().send_message(**kwargs)
+            # the week is already claimed before the send, so a crash here cannot double-send
+            raise RuntimeError("delivered, then the process died")
+
+    bot = CrashAfterSendBot()
+    scheduler = WeeklyDigestScheduler(repository, cast("Bot", bot), clock=lambda: NOW)
+
+    assert await scheduler.run_digest(NOW) == 0  # the send raised, so it is not counted
+    assert len(bot.messages) == 1
+
+    restarted = WeeklyDigestScheduler(repository, cast("Bot", bot), clock=lambda: NOW)
+    assert await restarted.run_digest(NOW + timedelta(minutes=1)) == 0
+    assert len(bot.messages) == 1  # the user is not messaged a second time this week

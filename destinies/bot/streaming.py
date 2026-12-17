@@ -509,7 +509,8 @@ def render_chunks(body: str, *, max_len: int = MAX_TELEGRAM_CHARS) -> list[str]:
     return [chunk for chunk in _split(body, max_len) if chunk.strip()]
 
 
-def _telegram_length(text: str) -> int:
+def telegram_length(text: str) -> int:
+    """Telegram counts message length in UTF-16 code units, so astral chars cost two."""
     return len(text.encode("utf-16-le")) // 2
 
 
@@ -523,11 +524,11 @@ def _fitting_prefix(text: str, max_len: int) -> int:
 
 
 def _split(text: str, max_len: int) -> list[str]:
-    if _telegram_length(text) <= max_len:
+    if telegram_length(text) <= max_len:
         return [text] if text.strip() else []
     chunks: list[str] = []
     remaining = text
-    while _telegram_length(remaining) > max_len:
+    while telegram_length(remaining) > max_len:
         window = remaining[: _fitting_prefix(remaining, max_len)]
         cut = window.rfind("\n\n")
         if cut == -1:

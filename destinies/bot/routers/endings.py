@@ -17,6 +17,7 @@ from aiogram.types import (
 from destinies.bot.callbacks import encode
 from destinies.bot.i18n import Translator
 from destinies.bot.routers.export import PREFERRED_EXPORT, sanitized_filename
+from destinies.bot.streaming import telegram_length
 from destinies.db.repository import Repository
 from destinies.export.cover import render_cover_png
 from destinies.story.achievements import achievement_for, evaluate_achievements
@@ -235,10 +236,14 @@ def _achievement_names(translator: Translator, keys: Sequence[str]) -> str:
 
 
 def _cap_caption(text: str) -> str:
-    if len(text) <= _MAX_CAPTION_LENGTH:
+    # telegram measures the 1024-char caption limit in utf-16 units, so emoji cost two
+    if telegram_length(text) <= _MAX_CAPTION_LENGTH:
         return text
-    head = text[: _MAX_CAPTION_LENGTH - 1]
-    cut = head.rsplit(" ", 1)[0].rstrip() if " " in head else head
-    if len(cut) < _MAX_CAPTION_LENGTH // 2:
+    budget = _MAX_CAPTION_LENGTH - 1  # room for the ellipsis
+    head = text
+    while telegram_length(head) > budget:
+        head = head[: max(1, len(head) * budget // telegram_length(head))]
+    cut = head.rsplit(" ", 1)[0].rstrip() if " " in head else head.rstrip()
+    if telegram_length(cut) < _MAX_CAPTION_LENGTH // 2:
         cut = head.rstrip()
     return f"{cut}…"

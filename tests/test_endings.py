@@ -16,6 +16,7 @@ from destinies.bot.routers.endings import (
     render_ending_caption,
     send_ending_card,
 )
+from destinies.bot.streaming import telegram_length
 from destinies.db.repository import Repository
 from destinies.story.genres import genre_label
 from destinies.story.models import (
@@ -201,7 +202,17 @@ def test_ending_caption_is_capped_for_telegram() -> None:
 
     caption = render_ending_caption(TR, story, reason="r" * 1_000)
 
-    assert len(caption) == endings._MAX_CAPTION_LENGTH  # pyright: ignore[reportPrivateUsage]
+    assert telegram_length(caption) <= endings._MAX_CAPTION_LENGTH  # pyright: ignore[reportPrivateUsage]
+    assert caption.endswith("…")
+
+
+def test_ending_caption_counts_emoji_as_two_utf16_units() -> None:
+    # a caption of astral characters must stay within telegram's utf-16 caption limit
+    story = replace(_story(), title="🗝️" * 400)
+
+    caption = render_ending_caption(TR, story, reason="🔥" * 800)
+
+    assert telegram_length(caption) <= endings._MAX_CAPTION_LENGTH  # pyright: ignore[reportPrivateUsage]
     assert caption.endswith("…")
 
 

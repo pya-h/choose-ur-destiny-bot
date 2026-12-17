@@ -43,6 +43,8 @@ _MAX_SEARCH_QUERY_LENGTH = 200
 _EXCERPT_LENGTH = 60
 
 _NARRATOR_KINDS = {TurnKind.NARRATOR, TurnKind.OPENING}
+# a long story would otherwise build an unwieldy (and eventually rejected) keyboard
+_MAX_BRANCH_POINTS = 20
 _STATUS_KEYS = {
     StoryStatus.ACTIVE: "story_status_active",
     StoryStatus.ENDED: "story_status_ended",
@@ -232,9 +234,11 @@ async def _branch_picker(
     if not seqs:
         await target.answer(translator.t("branch_empty"))
         return
+    # the newest sections are the likely branch points; older ones stay reachable via Read
+    recent_seqs = seqs[-_MAX_BRANCH_POINTS:]
     lines = [translator.t("branch_picker_title")]
     buttons: list[InlineKeyboardButton] = []
-    for seq in seqs:
+    for seq in recent_seqs:
         buttons.append(
             InlineKeyboardButton(
                 text=str(seq),

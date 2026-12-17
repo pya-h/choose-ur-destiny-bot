@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import asyncio
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
+import pytest
 from aiogram import Bot
 
 from destinies.bot.callbacks import decode, encode
@@ -192,6 +194,29 @@ async def test_digest_failure_for_one_user_does_not_block_others(
     bot.fail_chat_ids.clear()
     assert await scheduler.run_digest(NOW + timedelta(minutes=1)) == 1
     assert [message["chat_id"] for message in bot.messages] == [2, 1]
+
+
+async def test_the_scheduler_loop_survives_a_failing_run(
+    repository: Repository, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bot = FakeDigestBot()
+    scheduler = WeeklyDigestScheduler(repository, cast("Bot", bot), interval=timedelta(0))
+    calls: list[int] = []
+
+    async def flaky_run(now: datetime | None = None) -> int:
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("database hiccup")
+        return 0
+
+    monkeypatch.setattr(scheduler, "run_digest", flaky_run)
+
+    await scheduler.start()
+    for _ in range(5):
+        await asyncio.sleep(0)
+    await scheduler.stop()
+
+    assert len(calls) >= 2
 
 
 async def test_digest_recap_is_cleaned_and_capped(repository: Repository) -> None:

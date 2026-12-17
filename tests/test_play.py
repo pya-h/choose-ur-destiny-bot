@@ -528,6 +528,32 @@ async def test_end_story_requires_confirmation_then_abandons(repository: Reposit
     assert any(TR.t("achievement_first_story") in str(item["text"]) for item in sent)
 
 
+async def test_undo_runs_under_the_session_lock(repository: Repository) -> None:
+    await repository.upsert_user(1, "p", "P", NOW)
+    await repository.create_story(_story())
+    session = PlaySession()
+    seen: list[bool] = []
+
+    class LockCheckingEngine:
+        async def undo(self, story: Story) -> Story:
+            seen.append(session.lock.locked())
+            return story
+
+    target, _ = make_message()
+    callback, _ = make_callback(encode("turn", "undo"), message=target)
+
+    await play.on_undo(
+        callback,
+        TR,
+        _user(),
+        repository,
+        LockCheckingEngine(),  # type: ignore[arg-type]  # only undo is used
+        session,
+    )
+
+    assert seen == [True]
+
+
 async def test_deliver_finalize_failure_does_not_mask_or_crash(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

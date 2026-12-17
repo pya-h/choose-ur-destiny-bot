@@ -58,7 +58,13 @@ class WeeklyDigestScheduler:
 
     async def _loop(self) -> None:
         while True:
-            await self.run_digest()
+            try:
+                await self.run_digest()
+            except Exception:
+                # a transient database or telegram failure must not end the weekly scheduler
+                logger.warning(
+                    "digest run failed", extra={"event": "digest_run_failed"}, exc_info=True
+                )
             await asyncio.sleep(self._interval.total_seconds())
 
     async def run_digest(self, now: datetime | None = None) -> int:

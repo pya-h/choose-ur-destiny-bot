@@ -455,19 +455,21 @@ async def on_undo(
     if session.lock.locked():
         await target.answer(translator.t("still_writing"))
         return
-    story = await repository.get_active_story(user.user_id)
-    if story is None:
-        await target.answer(translator.t("no_active_story"))
-        return
-    try:
-        await engine.undo(story)
-    except OpeningUndoError:
-        await target.answer(translator.t("undo_opening"))
-        return
-    except UndoUnavailableError:
-        await target.answer(translator.t("undo_unavailable"))
-        return
-    await target.answer(translator.t("undo_done"))
+    # the lock keeps an undo from racing a generation that starts in the same window
+    async with session.lock:
+        story = await repository.get_active_story(user.user_id)
+        if story is None:
+            await target.answer(translator.t("no_active_story"))
+            return
+        try:
+            await engine.undo(story)
+        except OpeningUndoError:
+            await target.answer(translator.t("undo_opening"))
+            return
+        except UndoUnavailableError:
+            await target.answer(translator.t("undo_unavailable"))
+            return
+        await target.answer(translator.t("undo_done"))
 
 
 @router.callback_query(F.data == encode("turn", "retry"))

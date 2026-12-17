@@ -146,9 +146,15 @@ class CodexReport:
     facts: list[str] = field(default_factory=list[str])
 
 
-def _match(text: str, words: tuple[str, ...]) -> bool:
-    lowered = text.lower()
-    return any(word in lowered for word in words)
+def _word_pattern(words: tuple[str, ...]) -> re.Pattern[str]:
+    alternatives = "|".join(re.escape(word) for word in sorted(words, key=len, reverse=True))
+    return re.compile(rf"\b(?:{alternatives})\b", re.IGNORECASE)
+
+
+_CHARACTER_PATTERN = _word_pattern(_CHARACTER_WORDS)
+_PLACE_PATTERN = _word_pattern(_PLACE_WORDS)
+_ITEM_PATTERN = _word_pattern(_ITEM_WORDS)
+_PROMISE_PATTERN = _word_pattern(_PROMISE_WORDS)
 
 
 def derive_codex_report(story: Story) -> CodexReport:
@@ -158,19 +164,23 @@ def derive_codex_report(story: Story) -> CodexReport:
     places: list[str] = []
     items: list[str] = []
     promises: list[str] = []
+    protagonist = (story.protagonist or "").casefold()
+    seen_names: set[str] = set()
     for fact in facts:
-        if _match(fact, _PROMISE_WORDS):
+        if _PROMISE_PATTERN.search(fact):
             promises.append(fact)
-        if _match(fact, _ITEM_WORDS):
+        if _ITEM_PATTERN.search(fact):
             items.append(fact)
-        if _match(fact, _PLACE_WORDS):
+        if _PLACE_PATTERN.search(fact):
             places.append(fact)
-        if _match(fact, _CHARACTER_WORDS):
+        if _CHARACTER_PATTERN.search(fact):
             characters.append(fact)
         for name in _PROPER_NOUN.findall(fact):
-            if name.lower() in _FUNCTION_WORDS or name in characters or name == story.protagonist:
+            folded = name.casefold()
+            if folded in _FUNCTION_WORDS or folded in seen_names or folded == protagonist:
                 continue
             characters.append(name)
+            seen_names.add(folded)
     report.characters = characters
     report.places = places
     report.items = items

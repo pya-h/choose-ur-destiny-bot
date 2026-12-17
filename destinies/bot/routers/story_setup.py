@@ -258,6 +258,9 @@ async def _after_protagonist(
 
 
 def _fate_enabled(data: dict[str, object], difficulty: Difficulty) -> bool:
+    if difficulty is Difficulty.GENTLE:
+        # fate only applies to balanced and brutal stories, so gentle never offers it
+        return False
     raw = data.get("fate_dice")
     if isinstance(raw, bool):
         return raw
@@ -293,7 +296,12 @@ async def _go_confirm(
     show_reroll = bool(data.get("randomized")) if randomized is None else randomized
     difficulty = _safe_enum(Difficulty, data.get("difficulty"), Difficulty.BALANCED)
     fate = _fate_enabled(data, difficulty)
-    keyboard = _confirm_keyboard(translator, randomized=show_reroll, fate=fate)
+    keyboard = _confirm_keyboard(
+        translator,
+        randomized=show_reroll,
+        fate=fate,
+        show_fate=difficulty is not Difficulty.GENTLE,
+    )
     setup = _seed_from_data(data)
     if repository is not None:
         await store_seed(repository, setup, created_at=utc_now())
@@ -351,7 +359,7 @@ def _seed_values(setup: SeedSetup) -> dict[str, str | bool | None]:
 
 
 def _confirm_keyboard(
-    translator: Translator, *, randomized: bool, fate: bool
+    translator: Translator, *, randomized: bool, fate: bool, show_fate: bool = True
 ) -> InlineKeyboardMarkup:
     top_row = [
         InlineKeyboardButton(
@@ -378,9 +386,12 @@ def _confirm_keyboard(
         )
         for field in _EDIT_FIELDS
     ]
-    return InlineKeyboardMarkup(
-        inline_keyboard=[top_row, fate_row, *_kb_rows(edit_buttons), _controls(translator)]
-    )
+    rows: list[list[InlineKeyboardButton]] = [top_row]
+    if show_fate:
+        rows.append(fate_row)
+    rows.extend(_kb_rows(edit_buttons))
+    rows.append(_controls(translator))
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def _confirmation_card(translator: Translator, data: dict[str, object]) -> str:

@@ -35,7 +35,7 @@ class Genre(StrEnum):
 _PROMPT_HINTS: Mapping[Genre, str] = {
     Genre.FANTASY: "wide-eyed fantasy: magic, myth and invented worlds",
     Genre.SCIENCE_FICTION: "speculative science, future technology and its consequences",
-    Genre.MYSTERY: "a puzzle to solve: clues, secrets and a earned reveal",
+    Genre.MYSTERY: "a puzzle to solve: clues, secrets and an earned reveal",
     Genre.HORROR: "dread and tension; fear and the uncanny are central",
     Genre.HISTORICAL: "a grounded historical era with convincing period detail",
     Genre.ROMANCE: "relationships, longing and emotional stakes at the centre",

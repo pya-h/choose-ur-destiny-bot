@@ -43,6 +43,21 @@ def _story(facts: list[str], protagonist: str | None = "Mara") -> Story:
     )
 
 
+def test_codex_matches_whole_words_and_skips_the_protagonist_by_case() -> None:
+    story = _story(
+        [
+            "She was asking about the weather.",
+            "The season turned.",
+            "MARA returned at dawn.",
+        ]
+    )
+
+    report = derive_codex_report(story)
+
+    assert report.characters == []
+    assert report.places == []
+
+
 def test_codex_derives_people_places_items_promises() -> None:
     story = _story(
         [

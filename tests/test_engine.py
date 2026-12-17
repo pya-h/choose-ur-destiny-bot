@@ -261,6 +261,21 @@ async def test_keep_setup_title_preserves_daily_title(repository: Repository) ->
     assert result.story.title == "Daily Challenge · 2026-01-01"
 
 
+async def test_opening_that_ends_the_story_is_persisted_as_finished(repository: Repository) -> None:
+    engine, _ = _engine(
+        repository, _section("The end.", status="ended", reason="the mystery is solved")
+    )
+    result = await engine.start_story(_setup())
+
+    assert result.persisted is True
+    assert result.finished is True
+    stored = await repository.get_story(1, "story-1")
+    assert stored is not None
+    assert stored.status is StoryStatus.ENDED
+    assert stored.ended_at == NOW
+    assert stored.turn_count == 1
+
+
 async def test_invalid_model_action_is_not_persisted(repository: Repository) -> None:
     opening = _section("Rain fell. Mara waited.")
     invalid = _section(

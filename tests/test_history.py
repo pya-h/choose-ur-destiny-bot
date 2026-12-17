@@ -230,6 +230,27 @@ async def test_continue_switches_to_the_chosen_active_story(repository: Reposito
     assert active.id == older.id
 
 
+async def test_continue_falls_back_to_the_active_story_when_the_requested_one_finished(
+    repository: Repository,
+) -> None:
+    from destinies.bot.routers.menu import continue_story
+    from destinies.bot.session import PlaySession
+
+    await repository.upsert_user(1, "p", "P", NOW)
+    active = _story("active", status=StoryStatus.ACTIVE, title="Ongoing", updated_at=NOW)
+    finished = _story(
+        "done", status=StoryStatus.ENDED, title="Closed", updated_at=NOW + timedelta(minutes=5)
+    )
+    await _make(repository, active)
+    await _make(repository, finished)
+
+    target, sent = make_message()
+    await continue_story(target, TR, _user(), repository, PlaySession(), finished.id)
+
+    assert "Ongoing" in sent[-1]["text"]
+    assert "Closed" not in sent[-1]["text"]
+
+
 async def test_recap_uses_synopsis_and_last_two_or_three_beats(repository: Repository) -> None:
     await repository.upsert_user(1, "p", "P", NOW)
     story = _story("s1", status=StoryStatus.ACTIVE)

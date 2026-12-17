@@ -314,6 +314,24 @@ async def test_balanced_defaults_fate_off_and_can_be_toggled_on() -> None:
     assert _setup_from(user, data).fate_dice is False
 
 
+async def test_gentle_never_offers_fate_dice() -> None:
+    state = _state()
+    await state.set_state(NewStory.SECTION_LENGTH)
+    await state.update_data(
+        genre=FIRST_GENRE,
+        difficulty=Difficulty.GENTLE.value,
+        fate_dice=True,
+    )
+    message, sent = make_message()
+    callback, _ = make_callback(encode("ns_length", SectionLength.SHORT.value), message=message)
+
+    await on_length(callback, TRANSLATOR, state)
+
+    assert await state.get_state() == NewStory.CONFIRM
+    assert encode("ns_fate") not in _button_callbacks(sent[-1])
+    assert _setup_from(_user(), await state.get_data()).fate_dice is False
+
+
 async def test_custom_genre_and_premise_are_sanitized(repository: Repository) -> None:
     state = _state()
     await state.set_state(NewStory.CUSTOM_GENRE)

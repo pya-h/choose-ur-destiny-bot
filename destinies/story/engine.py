@@ -181,17 +181,24 @@ class StoryEngine:
         else:
             day = story.created_at.date().isoformat()
             title = f"{genre_label(story.genre, story.language)} · {day}"
+        checkpoint_meta = effective_meta.model_copy(update={"synopsis": effective_synopsis})
+        status = {
+            MetaStatus.ENDED: StoryStatus.ENDED,
+            MetaStatus.GAME_OVER: StoryStatus.GAME_OVER,
+        }.get(meta.status, StoryStatus.ACTIVE)
+        now = self._clock()
         state = replace(
             story,
             title=title,
             synopsis=effective_synopsis,
             codex_json=codex_with_facts(meta.facts),
             state_json=state_to_json(effective_state),
+            status=status,
             turn_count=1,
             word_count=_word_count(generation.section.prose),
-            updated_at=self._clock(),
+            updated_at=now,
+            ended_at=now if status.is_finished else None,
         )
-        checkpoint_meta = effective_meta.model_copy(update={"synopsis": effective_synopsis})
         await self._repository.commit_story(
             state,
             (

@@ -16,7 +16,7 @@ from destinies.bot.routers.story_setup import open_new_story, open_random_story
 from destinies.bot.session import ChatMode, PlaySession
 from destinies.db.repository import Repository
 from destinies.story.context import narrator_texts
-from destinies.story.models import User
+from destinies.story.models import StoryStatus, User
 from destinies.timeutil import utc_now
 
 router = Router(name="menu")
@@ -110,6 +110,9 @@ async def continue_story(
     story = None
     if story_id is not None:
         story = await repository.get_story(user.user_id, story_id)
+        if story is not None and story.status is not StoryStatus.ACTIVE:
+            # a stale Continue button must not drop the player into a finished story
+            story = None
     if story is not None:
         # resuming an older active story must make it the one new actions reach
         await repository.touch_story(user.user_id, story.id, updated_at=utc_now())

@@ -461,26 +461,9 @@ class Repository:
                 return 0
             for orphan in orphans:
                 await connection.execute("DELETE FROM turns WHERE id = ?", (orphan["id"],))
-            affected = {orphan["story_id"] for orphan in orphans}
-        for story_id in affected:
-            await self.recompute_counters(story_id)
+            for story_id in {orphan["story_id"] for orphan in orphans}:
+                await _recompute_counters(connection, story_id)
         return len(orphans)
-
-    async def recompute_counters(self, story_id: str) -> None:
-        rows_ = await self._db.fetch_all(
-            """
-            SELECT kind, text FROM turns
-            WHERE story_id = ? AND kind IN ('narrator', 'opening')
-            ORDER BY seq
-            """,
-            (story_id,),
-        )
-        turn_count = len(rows_)
-        word_count = sum(len(rows.text(row, "text").split()) for row in rows_)
-        await self._db.execute(
-            "UPDATE stories SET turn_count = ?, word_count = ? WHERE id = ?",
-            (turn_count, word_count, story_id),
-        )
 
     async def distinct_genres(self, user_id: int, among: Sequence[str]) -> int:
         """Count the distinct genres a user played, limited to `among` (e.g. built-ins)."""
@@ -672,6 +655,25 @@ async def _next_sequence(connection: aiosqlite.Connection, story_id: str) -> int
     if row is None:
         raise RuntimeError("next sequence query returned no row")
     return rows.integer(row, "next")
+
+
+async def _recompute_counters(connection: aiosqlite.Connection, story_id: str) -> None:
+    cursor = await connection.execute(
+        """
+        SELECT kind, text FROM turns
+        WHERE story_id = ? AND kind IN ('narrator', 'opening')
+        ORDER BY seq
+        """,
+        (story_id,),
+    )
+    rows_ = list(await cursor.fetchall())
+    await cursor.close()
+    turn_count = len(rows_)
+    word_count = sum(len(rows.text(row, "text").split()) for row in rows_)
+    await connection.execute(
+        "UPDATE stories SET turn_count = ?, word_count = ? WHERE id = ?",
+        (turn_count, word_count, story_id),
+    )
 
 
 _STREAK_SQL = """

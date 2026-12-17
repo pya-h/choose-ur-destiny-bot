@@ -15,7 +15,7 @@ from destinies.llm.prompts import build_opening_messages, build_turn_messages
 from destinies.llm.tokens import estimate_tokens
 from destinies.llm.types import ChatRequest
 from destinies.story.models import MAX_CODEX_FACTS, Story, Turn, TurnKind
-from destinies.story.state import empty_state, merge_state, state_to_json
+from destinies.story.state import empty_state, state_to_json
 
 _TURN_OVERHEAD_TOKENS = 16
 
@@ -107,8 +107,10 @@ def rebuild_checkpoint(turns: Sequence[Turn]) -> tuple[str, str, str]:
         meta = meta_from_json(turn.meta_json)
         synopsis = meta.synopsis or synopsis
         facts = merge_facts(facts, meta.facts)
+        # each checkpoint stores the full merged state, so the newest one is authoritative;
+        # re-merging deltas would resurrect fields a later section had cleared
         if meta.state is not None:
-            hero_state = merge_state(hero_state, meta.state)
+            hero_state = meta.state
     return synopsis, codex_with_facts(facts), state_to_json(hero_state)
 
 

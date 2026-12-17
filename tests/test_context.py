@@ -1,3 +1,4 @@
+import json
 from datetime import UTC, datetime
 
 from destinies.config import ModelRegistry, ProviderSpec, RegisteredModel
@@ -7,10 +8,12 @@ from destinies.story.context import (
     empty_codex,
     facts_from_codex,
     narrator_texts,
+    rebuild_checkpoint,
     select_turns,
     smallest_context_tokens,
 )
 from destinies.story.models import ProviderModel, Turn, TurnKind
+from destinies.story.state import HeroState, merge_state, state_from_json, state_to_json
 from tests.test_prompts import STORY
 
 NOW = datetime(2026, 1, 1, tzinfo=UTC)
@@ -88,3 +91,29 @@ def test_planner_reserves_output_tokens_and_trims_history() -> None:
     assert request.max_tokens == 100
     assert 3 <= len(request.messages) <= 5
     assert request.messages[1].content.startswith("STORY BIBLE")
+
+
+def _state_turn(seq: int, state: HeroState) -> Turn:
+    meta = {"state": state_from_json(state_to_json(state)).model_dump()}
+    return Turn(seq, "s1", seq, TurnKind.NARRATOR, "word", json.dumps(meta), NOW)
+
+
+def test_rebuild_checkpoint_keeps_a_cleared_hero_field_cleared() -> None:
+    # a later section emptied the inventory; replaying deltas would wrongly resurrect it
+    with_key = merge_state(HeroState(), HeroState.model_validate({"inventory": ["brass key"]}))
+    emptied = merge_state(with_key, HeroState.model_validate({"inventory": []}))
+
+    _, _, state_json = rebuild_checkpoint([_state_turn(1, with_key), _state_turn(2, emptied)])
+
+    assert state_from_json(state_json).inventory == []
+
+
+def test_rebuild_checkpoint_restores_the_latest_full_state() -> None:
+    first = merge_state(HeroState(), HeroState.model_validate({"health": 80, "location": "Pier"}))
+    second = merge_state(first, HeroState.model_validate({"health": 55}))
+
+    _, _, state_json = rebuild_checkpoint([_state_turn(1, first), _state_turn(2, second)])
+
+    restored = state_from_json(state_json)
+    assert restored.health == 55
+    assert restored.location == "Pier"

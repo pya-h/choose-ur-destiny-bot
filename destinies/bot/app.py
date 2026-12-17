@@ -6,7 +6,7 @@ import logging
 
 from aiogram import Bot, Dispatcher
 
-from destinies.bot.digest import WeeklyDigestScheduler
+from destinies.bot.digest import SEND_SPACING_SECONDS, WeeklyDigestScheduler
 from destinies.bot.middlewares import ErrorBoundaryMiddleware, UserMiddleware
 from destinies.bot.routers import (
     buttons,
@@ -59,7 +59,9 @@ async def run_bot(settings: Settings | None = None) -> None:
 
     bot = Bot(token=settings.telegram_bot_token.get_secret_value())
 
-    digest_scheduler = WeeklyDigestScheduler(repository, bot)
+    digest_scheduler = WeeklyDigestScheduler(
+        repository, bot, send_spacing_seconds=SEND_SPACING_SECONDS
+    )
     try:
         await bot.delete_webhook(drop_pending_updates=settings.drop_pending_updates)
         bot_username = settings.telegram_bot_username or (await bot.me()).username or ""

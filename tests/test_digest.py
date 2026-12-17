@@ -170,6 +170,32 @@ async def test_digest_message_lists_the_unfinished_story(repository: Repository)
     assert "Previously on The Lantern: Opening words." in text
 
 
+async def test_digest_paces_sends_but_not_skips(repository: Repository) -> None:
+    for user_id in (1, 2, 3):
+        await repository.upsert_user(user_id, f"u{user_id}", "U", NOW)
+        await repository.set_digest_opt_in(user_id, True)
+    # only users 1 and 3 have an unfinished story, so user 2 is skipped without a pause
+    await repository.create_story(_story("s1", 1, status=StoryStatus.ACTIVE, title="One"))
+    await repository.create_story(_story("s3", 3, status=StoryStatus.ACTIVE, title="Three"))
+    delays: list[float] = []
+
+    async def record(seconds: float) -> None:
+        delays.append(seconds)
+
+    bot = FakeDigestBot()
+    scheduler = WeeklyDigestScheduler(
+        repository,
+        cast("Bot", bot),
+        clock=lambda: NOW,
+        send_spacing_seconds=0.1,
+        sleep=record,
+    )
+
+    assert await scheduler.run_digest(NOW) == 2
+    # one pause per delivered message, none for the skipped user
+    assert delays == [0.1, 0.1]
+
+
 async def test_a_failed_digest_send_still_claims_the_week_and_does_not_block_others(
     repository: Repository,
 ) -> None:

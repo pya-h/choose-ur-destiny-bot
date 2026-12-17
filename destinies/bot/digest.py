@@ -18,12 +18,14 @@ from destinies.story.models import Story, User
 from destinies.story.text import clean_user_text
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Awaitable, Callable
 
 logger = logging.getLogger(__name__)
 
 WEEK = timedelta(days=7)
 MAX_DIGEST_STORIES = 5
+# stay well under telegram's ~30 messages/second global limit when a batch goes out
+SEND_SPACING_SECONDS = 0.1
 _MAX_TITLE_CHARS = 80
 _MAX_RECAP_CHARS = 180
 
@@ -38,11 +40,15 @@ class WeeklyDigestScheduler:
         *,
         clock: Callable[[], datetime] | None = None,
         interval: timedelta = WEEK,
+        send_spacing_seconds: float = 0.0,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
         self._repository = repository
         self._bot = bot
         self._clock = clock or (lambda: datetime.now(UTC))
         self._interval = interval
+        self._send_spacing_seconds = send_spacing_seconds
+        self._sleep = sleep
         self._task: asyncio.Task[None] | None = None
 
     async def start(self) -> None:
@@ -97,6 +103,8 @@ class WeeklyDigestScheduler:
                 )
                 continue
             sent += 1
+            if self._send_spacing_seconds > 0:
+                await self._sleep(self._send_spacing_seconds)
         return sent
 
     async def _recap_for(self, story: Story) -> str:

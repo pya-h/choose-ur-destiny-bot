@@ -202,6 +202,7 @@ async def on_settings_home(callback: CallbackQuery, translator: Translator, user
 
 @router.callback_query(F.data == encode("set", "digest"))
 async def on_digest_menu(callback: CallbackQuery, translator: Translator, user: User) -> None:
+    await callback.answer()
     target = _message_of(callback)
     if target is None:
         return
@@ -221,14 +222,22 @@ async def on_digest_menu(callback: CallbackQuery, translator: Translator, user: 
 async def on_digest_set(
     callback: CallbackQuery, translator: Translator, repository: Repository, user: User
 ) -> None:
-    await callback.answer()
-    value = _callback_value(callback)
-    enabled = value == "on"
+    parsed = decode(callback.data or "")
+    if (
+        parsed is None
+        or parsed.action != "set"
+        or len(parsed.parts) != 2
+        or parsed.parts[0] != "digest"
+        or parsed.parts[1] not in {"on", "off"}
+    ):
+        await _stale(callback, translator)
+        return
+    enabled = parsed.parts[1] == "on"
     if not await repository.set_digest_opt_in(user.user_id, enabled):
         await _stale(callback, translator)
         return
+    await callback.answer()
     updated = replace(user, digest_opt_in=enabled)
-    await _save(repository, updated, updated.preferences)
     await render_main(callback, translator, updated)
 
 
@@ -236,9 +245,15 @@ async def on_digest_set(
 async def on_digest_opt_out(
     callback: CallbackQuery, translator: Translator, user: User, repository: Repository
 ) -> None:
-    await callback.answer()
+    parsed = decode(callback.data or "")
+    if parsed is None or parsed.action != "digest" or parsed.parts != ("opt_out",):
+        await _stale(callback, translator)
+        return
     if not await repository.set_digest_opt_in(user.user_id, False):
         await _stale(callback, translator)
+        return
+    await callback.answer(translator.t("digest_opt_out_done"))
+    await render_main(callback, translator, replace(user, digest_opt_in=False))
 
 
 @router.callback_query(F.data == encode("set", "language"))
@@ -669,6 +684,11 @@ async def _user_backup(user_id: int, repository: Repository) -> dict[str, object
                 "status": story.status.value,
                 "synopsis": story.synopsis,
                 "codex": json.loads(story.codex_json) if story.codex_json else {},
+                "cover_seed": story.cover_seed,
+                "fate_dice": story.fate_dice,
+                "state_json": json.loads(story.state_json) if story.state_json else {},
+                "parent_story_id": story.parent_story_id,
+                "forked_at_seq": story.forked_at_seq,
                 "turn_count": story.turn_count,
                 "word_count": story.word_count,
                 "created_at": to_iso(story.created_at),
@@ -704,6 +724,12 @@ async def _user_backup(user_id: int, repository: Repository) -> dict[str, object
         }
     return {
         "user_id": user_id,
+        "digest_opt_in": user.digest_opt_in if user is not None else False,
+        "digest_last_sent_at": (
+            to_iso(user.digest_last_sent_at)
+            if user is not None and user.digest_last_sent_at is not None
+            else None
+        ),
         "preferences": preferences,
         "stories": story_rows,
         "achievements": [

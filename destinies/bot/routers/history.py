@@ -25,7 +25,7 @@ from destinies.bot.routers.export import export_keyboard, sanitized_filename
 from destinies.bot.streaming import MAX_TELEGRAM_CHARS, render_chunks
 from destinies.db.repository import Repository, StoryNotFoundError
 from destinies.export.text import render_txt
-from destinies.story.branch import branch_story
+from destinies.story.branch import BranchPointError, branch_story
 from destinies.story.context import narrator_texts
 from destinies.story.genres import genre_label
 from destinies.story.models import StoryCursor, StoryStatus, TurnKind, User
@@ -259,7 +259,7 @@ async def _branch_pick(
     seq = int(seq_part)
     try:
         await branch_story(repository, user.user_id, story_id, seq)
-    except (StoryNotFoundError, ValueError):
+    except (StoryNotFoundError, BranchPointError):
         await target.answer(translator.t("branch_invalid"))
         return
     await target.answer(translator.t("branch_created", seq=seq))

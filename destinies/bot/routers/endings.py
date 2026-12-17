@@ -44,6 +44,7 @@ def render_ending(
     reason: str | None = None,
     *,
     seed_link: str | None = None,
+    achievements: Sequence[str] = (),
 ) -> str:
     title_key = _TITLE_KEYS.get(story.status, "end_title")
     lines = [
@@ -57,6 +58,13 @@ def render_ending(
     ]
     if story.synopsis:
         lines.append(translator.t("end_synopsis", synopsis=story.synopsis))
+    if achievements:
+        lines.append(
+            translator.t(
+                "end_achievements",
+                achievements=_achievement_names(translator, achievements),
+            )
+        )
     if reason:
         lines.append(translator.t("end_reason", reason=reason))
     if seed_link:
@@ -108,13 +116,12 @@ def render_ending_caption(
             )
         )
     if achievements:
-        names = ", ".join(
-            translator.t(achievement.title_key)
-            if (achievement := achievement_for(key)) is not None
-            else key
-            for key in achievements
+        lines.append(
+            translator.t(
+                "end_achievements",
+                achievements=_achievement_names(translator, achievements),
+            )
         )
-        lines.append(translator.t("end_achievements", achievements=names))
     if reason:
         lines.append(translator.t("end_reason", reason=reason))
     if seed_link:
@@ -207,8 +214,23 @@ async def send_ending_card(
                 exc_info=True,
             )
     await target.answer(
-        render_ending(translator, story, reason, seed_link=seed_link),
+        render_ending(
+            translator,
+            story,
+            reason,
+            seed_link=seed_link,
+            achievements=achievements,
+        ),
         reply_markup=markup,
+    )
+
+
+def _achievement_names(translator: Translator, keys: Sequence[str]) -> str:
+    return ", ".join(
+        translator.t(achievement.title_key)
+        if (achievement := achievement_for(key)) is not None
+        else key
+        for key in keys
     )
 
 

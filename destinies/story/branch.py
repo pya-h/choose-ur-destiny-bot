@@ -6,7 +6,7 @@ import secrets
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
-from destinies.db.repository import Repository, StoryNotFoundError
+from destinies.db.repository import PendingTurn, Repository, StoryNotFoundError
 from destinies.story.context import checkpoint_metrics, rebuild_checkpoint
 from destinies.story.models import Story, StoryStatus, TurnKind
 from destinies.timeutil import utc_now
@@ -15,6 +15,10 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 SectionKinds = frozenset({TurnKind.NARRATOR, TurnKind.OPENING})
+
+
+class BranchPointError(Exception):
+    """The requested sequence is not a section boundary that can be branched."""
 
 
 async def branch_story(
@@ -31,10 +35,10 @@ async def branch_story(
     turns = await repository.all_turns(parent_id)
     section_seqs = {turn.seq for turn in turns if turn.kind in SectionKinds}
     if seq not in section_seqs:
-        raise ValueError("branch seq must be a section boundary")
+        raise BranchPointError("branch seq must be a section boundary")
     copied = tuple(turn for turn in turns if turn.seq <= seq)
     if not copied:
-        raise ValueError("branch seq has no copied turns")
+        raise BranchPointError("branch seq has no copied turns")
     new_story_id = new_id() if new_id is not None else secrets.token_hex(8)
     synopsis, codex_json, state_json = rebuild_checkpoint(copied)
     turn_count, word_count = checkpoint_metrics(copied)
@@ -48,14 +52,15 @@ async def branch_story(
         state_json=state_json,
         turn_count=turn_count,
         word_count=word_count,
+        created_at=now,
         updated_at=now,
         ended_at=None,
         parent_story_id=parent.id,
         forked_at_seq=seq,
     )
-    await repository.create_story(story)
-    for offset, turn in enumerate(copied, start=1):
-        await repository.append_turn(
-            new_story_id, offset, turn.kind, turn.text, turn.meta_json, now
-        )
+    await repository.commit_story(
+        story,
+        tuple(PendingTurn(turn.kind, turn.text, turn.meta_json) for turn in copied),
+        create=True,
+    )
     return story

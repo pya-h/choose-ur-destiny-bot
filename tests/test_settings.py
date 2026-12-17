@@ -232,13 +232,24 @@ async def test_stale_model_index_is_refused(repository: Repository) -> None:
 
 
 async def test_data_export_contains_only_the_requesting_user(repository: Repository) -> None:
-    await repository.upsert_user(1, "a", "A", NOW)
-    await repository.upsert_user(2, "b", "B", NOW)
+    from destinies.story.models import TurnKind
+    from destinies.timeutil import to_iso
     from tests.test_endings import _story  # pyright: ignore[reportPrivateUsage]
 
-    await repository.create_story(_story(story_id="s1", user_id=1, status=StoryStatus.ACTIVE))
+    await repository.upsert_user(1, "a", "A", NOW)
+    await repository.upsert_user(2, "b", "B", NOW)
+    first = replace(
+        _story(story_id="s1", user_id=1, status=StoryStatus.ACTIVE),
+        cover_seed=7,
+        fate_dice=True,
+        state_json='{"health": 72}',
+        parent_story_id="parent",
+        forked_at_seq=4,
+    )
+    await repository.create_story(first)
     await repository.create_story(_story(story_id="s2", user_id=2, status=StoryStatus.ACTIVE))
-    from destinies.story.models import TurnKind
+    await repository.set_digest_opt_in(1, True)
+    await repository.set_digest_last_sent_at(1, NOW)
 
     await repository.append_turn("s1", 1, TurnKind.OPENING, "User one secret.", None, NOW)
     await repository.append_turn("s2", 1, TurnKind.OPENING, "User two secret.", None, NOW)
@@ -256,6 +267,13 @@ async def test_data_export_contains_only_the_requesting_user(repository: Reposit
     assert "s2" not in rendered
     assert "2026-01-01" in rendered
     assert "2026-01-02" not in rendered
+    assert backup["digest_opt_in"] is True
+    assert backup["digest_last_sent_at"] == to_iso(NOW)
+    assert '"cover_seed": 7' in rendered
+    assert '"fate_dice": true' in rendered
+    assert '"state_json": {"health": 72}' in rendered
+    assert '"parent_story_id": "parent"' in rendered
+    assert '"forked_at_seq": 4' in rendered
     stories = backup["stories"]
     assert isinstance(stories, list)
     story_entries = cast("list[object]", stories)
@@ -343,3 +361,47 @@ async def test_streaming_off_sends_final_only(monkeypatch: pytest.MonkeyPatch) -
     assert transport.sent, "final message sent at the end"
     # the final message carries the parsed prose, not the raw streamed buffer
     assert any(_result().prose in item for item in transport.sent)
+
+
+async def test_digest_menu_set_and_opt_out_feedback(repository: Repository) -> None:
+    await repository.upsert_user(1, "p", "P", NOW)
+    user = await repository.get_user(1)
+    assert user is not None
+
+    menu_message, menu_sent = make_message()
+    menu, menu_answers = make_callback(encode("set", "digest"), message=menu_message)
+    await settings_router.on_digest_menu(menu, TR, user)
+    assert menu_answers == [None]
+    assert menu_sent[-1]["text"] == TR.t("settings_digest")
+
+    on_message, on_sent = make_message()
+    on_callback, on_answers = make_callback(encode("set", "digest", "on"), message=on_message)
+    await settings_router.on_digest_set(on_callback, TR, repository, user)
+    assert on_answers == [None]
+    reloaded = await repository.get_user(1)
+    assert reloaded is not None
+    assert reloaded.digest_opt_in is True
+    assert TR.t("settings_digest") + ": " + TR.t("digest_opt_in") in on_sent[-1]["text"]
+
+    off_message, off_sent = make_message()
+    opt_out, opt_out_answers = make_callback(encode("digest", "opt_out"), message=off_message)
+    await settings_router.on_digest_opt_out(opt_out, TR, reloaded, repository)
+    assert opt_out_answers == [TR.t("digest_opt_out_done")]
+    reloaded = await repository.get_user(1)
+    assert reloaded is not None
+    assert reloaded.digest_opt_in is False
+    assert TR.t("settings_digest") + ": " + TR.t("digest_off") in off_sent[-1]["text"]
+
+    invalid_message, invalid_sent = make_message()
+    invalid, invalid_answers = make_callback("1.digest.bogus", message=invalid_message)
+    await settings_router.on_digest_opt_out(invalid, TR, reloaded, repository)
+    assert invalid_answers == [TR.t("ns_stale")]
+    assert invalid_sent == []
+
+    bad_message, bad_sent = make_message()
+    bad, _ = make_callback(encode("set", "digest", "maybe"), message=bad_message)
+    await settings_router.on_digest_set(bad, TR, repository, reloaded)
+    assert bad_sent == []
+    after_bad = await repository.get_user(1)
+    assert after_bad is not None
+    assert after_bad.digest_opt_in is False

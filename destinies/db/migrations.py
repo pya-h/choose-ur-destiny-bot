@@ -177,6 +177,8 @@ _SCHEMA_V11: tuple[str, ...] = (
     "ALTER TABLE users ADD COLUMN digest_opt_in INTEGER NOT NULL DEFAULT 0",
 )
 
+_SCHEMA_V12: tuple[str, ...] = ("ALTER TABLE users ADD COLUMN digest_last_sent_at TEXT",)
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(version=1, statements=_SCHEMA_V1),
     Migration(version=2, statements=_SCHEMA_V2),
@@ -189,6 +191,7 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(version=9, statements=_SCHEMA_V9),
     Migration(version=10, statements=_SCHEMA_V10),
     Migration(version=11, statements=_SCHEMA_V11),
+    Migration(version=12, statements=_SCHEMA_V12),
 )
 
 

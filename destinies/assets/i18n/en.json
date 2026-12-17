@@ -265,5 +265,8 @@
   "digest_opt_in": "On",
   "digest_off": "Off",
   "digest_title": "Weekly digest",
-  "digest_opt_out_button": "Opt out of weekly digest"
+  "digest_opt_out_button": "Opt out of weekly digest",
+  "digest_intro": "Pick up where you left off:",
+  "digest_recap": "Previously on {title}: {recap}",
+  "digest_opt_out_done": "You've opted out of the weekly digest."
 }

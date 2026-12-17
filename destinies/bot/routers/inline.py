@@ -75,22 +75,27 @@ async def build_inline_results(
     limited = items[:MAX_INLINE_RESULTS]
     results: list[InlineQueryResultArticle] = []
     for item in limited:
+        markup = (
+            InlineKeyboardMarkup(
+                inline_keyboard=[
+                    [
+                        InlineKeyboardButton(
+                            text=translator.t("btn_play_own"),
+                            url=item.url,
+                        )
+                    ]
+                ]
+            )
+            if item.url is not None
+            else None
+        )
         results.append(
             InlineQueryResultArticle(
                 id=item.id,
                 title=item.title,
                 description=item.text,
                 input_message_content=InputTextMessageContent(message_text=item.text),
-                reply_markup=InlineKeyboardMarkup(
-                    inline_keyboard=[
-                        [
-                            InlineKeyboardButton(
-                                text=translator.t("btn_play_own"),
-                                url=item.url if item.url is not None else "",
-                            )
-                        ]
-                    ]
-                ),
+                reply_markup=markup,
             )
         )
     return results

@@ -165,6 +165,7 @@ class User:
     last_seen_at: datetime
     onboarded: bool = False
     digest_opt_in: bool = False
+    digest_last_sent_at: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)

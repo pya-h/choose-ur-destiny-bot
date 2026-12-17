@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
@@ -14,12 +15,17 @@ from destinies.bot.callbacks import encode
 from destinies.bot.i18n import Translator, translator_for
 from destinies.db.repository import Repository
 from destinies.story.models import Story, User
+from destinies.story.text import clean_user_text
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+logger = logging.getLogger(__name__)
+
 WEEK = timedelta(days=7)
 MAX_DIGEST_STORIES = 5
+_MAX_TITLE_CHARS = 80
+_MAX_RECAP_CHARS = 180
 
 
 class WeeklyDigestScheduler:
@@ -38,7 +44,6 @@ class WeeklyDigestScheduler:
         self._clock = clock or (lambda: datetime.now(UTC))
         self._interval = interval
         self._task: asyncio.Task[None] | None = None
-        self._last_sent: dict[int, datetime] = {}
 
     async def start(self) -> None:
         if self._task is None or self._task.done():
@@ -66,23 +71,43 @@ class WeeklyDigestScheduler:
             now = self._clock()
         sent = 0
         for user in await self._repository.list_digest_users():
-            last = self._last_sent.get(user.user_id)
+            last = user.digest_last_sent_at
             if last is not None and now - last < self._interval:
                 continue
             stories = await self._repository.list_unfinished_stories(user.user_id)
             if not stories:
                 continue
-            await self._send_digest(user, stories)
-            self._last_sent[user.user_id] = now
+            try:
+                await self._send_digest(user, stories)
+                await self._repository.set_digest_last_sent_at(user.user_id, now)
+            except Exception:
+                logger.warning(
+                    "digest send failed",
+                    extra={"event": "digest_failed", "user_id": user.user_id},
+                    exc_info=True,
+                )
+                continue
             sent += 1
         return sent
 
+    async def _recap_for(self, story: Story) -> str:
+        raw = story.synopsis.strip()
+        if not raw:
+            recent = await self._repository.recent_narrator(story.id, 1)
+            raw = recent[-1].text if recent else ""
+        return _clean_capped(raw, _MAX_RECAP_CHARS)
+
     async def _send_digest(self, user: User, stories: tuple[Story, ...]) -> None:
         translator: Translator = translator_for(user.preferences.language)
-        lines = [translator.t("digest_title")]
+        lines = [translator.t("digest_title"), translator.t("digest_intro")]
         buttons: list[InlineKeyboardButton] = []
         for story in stories[:MAX_DIGEST_STORIES]:
-            lines.append(story.title)
+            title = _clean_capped(story.title, _MAX_TITLE_CHARS)
+            entry = [title]
+            recap = await self._recap_for(story)
+            if recap:
+                entry.append(translator.t("digest_recap", title=title, recap=recap))
+            lines.append("\n".join(entry))
             buttons.append(
                 InlineKeyboardButton(
                     text=translator.t("btn_continue"),
@@ -101,3 +126,10 @@ class WeeklyDigestScheduler:
             text="\n\n".join(lines),
             reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
         )
+
+
+def _clean_capped(value: str, limit: int) -> str:
+    cleaned = clean_user_text(value, limit + 1)
+    if len(cleaned) <= limit:
+        return cleaned
+    return cleaned[: limit - 1].rstrip() + "…"

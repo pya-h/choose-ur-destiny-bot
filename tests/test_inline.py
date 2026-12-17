@@ -104,3 +104,17 @@ async def test_inline_results_respect_the_result_limit(repository: Repository) -
 
     assert len(results) == MAX_INLINE_RESULTS
     assert len({result.id for result in results}) == MAX_INLINE_RESULTS
+
+
+async def test_inline_omits_link_markup_without_a_bot_username(
+    repository: Repository,
+) -> None:
+    await repository.upsert_user(1, "p", "P", NOW)
+    await repository.create_story(
+        _story("s1", 1, status=StoryStatus.ENDED, synopsis="A finished story.")
+    )
+
+    results = await build_inline_results(repository, 1, "", TR)
+
+    assert len(results) == 1
+    assert results[0].reply_markup is None

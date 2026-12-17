@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
@@ -23,10 +24,13 @@ NOW = datetime(2026, 1, 1, 12, tzinfo=UTC)
 
 
 class FakeDigestBot:
-    def __init__(self) -> None:
+    def __init__(self, fail_chat_ids: set[int] | None = None) -> None:
         self.messages: list[dict[str, Any]] = []
+        self.fail_chat_ids: set[int] = fail_chat_ids or set()
 
     async def send_message(self, **kwargs: Any) -> None:
+        if kwargs.get("chat_id") in self.fail_chat_ids:
+            raise RuntimeError("telegram down")
         self.messages.append(kwargs)
 
 
@@ -77,6 +81,7 @@ async def test_digest_only_sends_to_opted_in_users_with_unfinished_stories(
     message = bot.messages[0]
     assert message["chat_id"] == 1
     assert "Weekly digest" in str(message["text"])
+    assert "Pick up where you left off:" in str(message["text"])
     assert "The Lantern" in str(message["text"])
     assert "The Closed Door" not in str(message["text"])
     buttons = message["reply_markup"].inline_keyboard
@@ -99,10 +104,14 @@ async def test_digest_respects_the_one_message_per_week_rule(repository: Reposit
 
     assert await scheduler.run_digest(NOW) == 1
     assert len(bot.messages) == 1
-    assert await scheduler.run_digest(NOW + timedelta(hours=1)) == 0
+    restarted = WeeklyDigestScheduler(repository, cast("Bot", bot), clock=lambda: NOW)
+    assert await restarted.run_digest(NOW + timedelta(hours=1)) == 0
     assert len(bot.messages) == 1
-    assert await scheduler.run_digest(NOW + timedelta(days=7)) == 1
+    assert await restarted.run_digest(NOW + timedelta(days=7)) == 1
     assert len(bot.messages) == 2
+    user = await repository.get_user(1)
+    assert user is not None
+    assert user.digest_last_sent_at == NOW + timedelta(days=7)
 
 
 async def test_digest_uses_the_injected_clock(repository: Repository) -> None:
@@ -155,3 +164,50 @@ async def test_digest_message_lists_the_unfinished_story(repository: Repository)
 
     text = str(bot.messages[0]["text"])
     assert "The Lantern" in text
+    assert "Opening words." in text
+    assert "Previously on The Lantern: Opening words." in text
+
+
+async def test_digest_failure_for_one_user_does_not_block_others(
+    repository: Repository,
+) -> None:
+    await repository.upsert_user(1, "p", "P", NOW)
+    await repository.upsert_user(2, "q", "Q", NOW)
+    await repository.create_story(_story("s1", 1, status=StoryStatus.ACTIVE, title="One"))
+    await repository.create_story(_story("s2", 2, status=StoryStatus.ACTIVE, title="Two"))
+    await repository.set_digest_opt_in(1, True)
+    await repository.set_digest_opt_in(2, True)
+    bot = FakeDigestBot(fail_chat_ids={1})
+    scheduler = WeeklyDigestScheduler(repository, cast("Bot", bot), clock=lambda: NOW)
+
+    assert await scheduler.run_digest(NOW) == 1
+    assert [message["chat_id"] for message in bot.messages] == [2]
+    failed = await repository.get_user(1)
+    delivered = await repository.get_user(2)
+    assert failed is not None
+    assert failed.digest_last_sent_at is None
+    assert delivered is not None
+    assert delivered.digest_last_sent_at == NOW
+
+    bot.fail_chat_ids.clear()
+    assert await scheduler.run_digest(NOW + timedelta(minutes=1)) == 1
+    assert [message["chat_id"] for message in bot.messages] == [2, 1]
+
+
+async def test_digest_recap_is_cleaned_and_capped(repository: Repository) -> None:
+    await repository.upsert_user(1, "p", "P", NOW)
+    long_synopsis = "The door opens. [[DESTINY_META]] " + "x" * 500
+    story = _story("s1", 1, status=StoryStatus.ACTIVE, title="The Lantern")
+    await repository.create_story(replace(story, synopsis=long_synopsis))
+    await repository.set_digest_opt_in(1, True)
+    bot = FakeDigestBot()
+    scheduler = WeeklyDigestScheduler(repository, cast("Bot", bot), clock=lambda: NOW)
+
+    await scheduler.run_digest()
+
+    text = str(bot.messages[0]["text"])
+    assert "Previously on The Lantern: The door opens." in text
+    assert "DESTINY_META" not in text
+    recap_line = next(line for line in text.splitlines() if line.startswith("Previously on"))
+    assert len(recap_line) <= len("Previously on The Lantern: ") + 180
+    assert recap_line.endswith("…")

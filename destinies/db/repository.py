@@ -41,7 +41,7 @@ _TURN_COLUMNS = "id, story_id, seq, kind, text, meta_json, created_at"
 _USER_COLUMNS = (
     "user_id, username, first_name, language, pov, tone, difficulty, section_length, "
     "preferred_provider, preferred_model, created_at, last_seen_at, onboarded, "
-    "export_format, stream_mode, digest_opt_in"
+    "export_format, stream_mode, digest_opt_in, digest_last_sent_at"
 )
 
 _STORY_VALUES = (
@@ -204,6 +204,13 @@ class Repository:
         changed = await self._db.execute(
             "UPDATE users SET digest_opt_in = ? WHERE user_id = ?",
             (int(enabled), user_id),
+        )
+        return changed > 0
+
+    async def set_digest_last_sent_at(self, user_id: int, sent_at: datetime) -> bool:
+        changed = await self._db.execute(
+            "UPDATE users SET digest_last_sent_at = ? WHERE user_id = ?",
+            (to_iso(sent_at), user_id),
         )
         return changed > 0
 
@@ -713,6 +720,7 @@ def _user_from_row(row: sqlite3.Row) -> User:
         last_seen_at=rows.timestamp(row, "last_seen_at"),
         onboarded=rows.integer(row, "onboarded") == 1,
         digest_opt_in=rows.integer(row, "digest_opt_in") == 1,
+        digest_last_sent_at=rows.optional_timestamp(row, "digest_last_sent_at"),
     )
 
 

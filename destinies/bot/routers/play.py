@@ -24,7 +24,7 @@ from aiogram.types import (
 from destinies.bot.callbacks import decode, encode
 from destinies.bot.i18n import Translator
 from destinies.bot.reply_keyboards import enter_mode
-from destinies.bot.routers.endings import ending_keyboard, render_ending, send_ending_card
+from destinies.bot.routers.endings import send_ending_card
 from destinies.bot.session import DEFAULT_PLAY_CONFIG, ChatMode, PlayConfig, PlaySession
 from destinies.bot.streaming import AiogramTransport, StreamConfig, StreamingMessage, StreamRuntime
 from destinies.db.repository import Repository
@@ -511,6 +511,7 @@ async def on_retry(
         user_id=user.user_id,
         config=play_config,
         stream_mode=user.preferences.stream_mode,
+        is_private=target.chat.type == ChatType.PRIVATE,
         bot_username=bot_username,
         repository=repository,
     )
@@ -696,6 +697,7 @@ async def on_end_confirm(
     repository: Repository,
     engine: StoryEngine,
     session: PlaySession,
+    bot: Bot,
     bot_username: str = "",
 ) -> None:
     await callback.answer()
@@ -714,9 +716,13 @@ async def on_end_confirm(
     ended = await engine.end_story(story)
     if target is not None:
         seed_link = seed_link_for_story(bot_username, ended)
-        await target.answer(
-            render_ending(translator, ended, seed_link=seed_link),
-            reply_markup=ending_keyboard(translator, ended.id, seed_link=seed_link),
+        await send_ending_card(
+            target,
+            bot,
+            translator,
+            ended,
+            repository=repository,
+            seed_link=seed_link,
         )
         await enter_mode(target, translator, session, ChatMode.FINISHED)
         await notify_story_achievements(target, translator, repository, user.user_id, ended)

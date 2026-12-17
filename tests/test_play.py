@@ -8,6 +8,7 @@ from typing import cast
 import pytest
 from aiogram import Bot
 from aiogram.fsm.context import FSMContext
+from aiogram.types import Message
 
 from destinies.bot.callbacks import encode
 from destinies.bot.i18n import translator_for
@@ -515,6 +516,7 @@ async def test_end_story_requires_confirmation_then_abandons(repository: Reposit
         repository,
         engine,
         PlaySession(),
+        cast("Bot", object()),
         bot_username="destinies_bot",
     )
 
@@ -523,6 +525,7 @@ async def test_end_story_requires_confirmation_then_abandons(repository: Reposit
     assert story.status is StoryStatus.ABANDONED
     assert story.ended_at is not None
     assert any("https://t.me/destinies_bot?start=seed_" in str(item["text"]) for item in sent)
+    assert any(TR.t("achievement_first_story") in str(item["text"]) for item in sent)
 
 
 async def test_deliver_finalize_failure_does_not_mask_or_crash(
@@ -752,3 +755,36 @@ async def test_failed_preview_edits_never_drop_the_section(monkeypatch: pytest.M
     assert len(fed) == 3
     assert result is not None
     assert result.persisted is True
+
+
+async def test_retry_marks_group_chats_as_not_private(
+    repository: Repository, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from aiogram.enums import ChatType
+
+    await repository.upsert_user(1, "p", "P", NOW)
+    await repository.create_story(_story())
+
+    class FakeEngine:
+        async def retry_action_text(self, story: Story) -> str:
+            return "I listen."
+
+    captured: dict[str, object] = {}
+
+    async def fake_deliver(message: Message, run: object, **kwargs: object) -> None:
+        captured.update(kwargs)
+
+    monkeypatch.setattr(play, "_deliver", fake_deliver)
+    for chat_type, expected in ((ChatType.GROUP, False), (ChatType.PRIVATE, True)):
+        message, _ = make_message(chat_type=chat_type)
+        callback, _ = make_callback(encode("turn", "retry"), message=message)
+        await play.on_retry(
+            callback,
+            TR,
+            _user(),
+            repository,
+            cast("StoryEngine", FakeEngine()),
+            PlaySession(),
+            cast("Bot", object()),
+        )
+        assert captured["is_private"] is expected

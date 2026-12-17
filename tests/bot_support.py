@@ -3,15 +3,18 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
+from aiogram.enums import ChatType
 from aiogram.types import CallbackQuery, Chat, Message
 from aiogram.types import User as TelegramUser
 
 
-def make_message(text: str = "", chat_id: int = 1) -> tuple[Message, list[dict[str, Any]]]:
+def make_message(
+    text: str = "", chat_id: int = 1, *, chat_type: ChatType = ChatType.PRIVATE
+) -> tuple[Message, list[dict[str, Any]]]:
     message = Message(
         message_id=1,
         date=datetime.now(UTC),
-        chat=Chat(id=chat_id, type="private"),
+        chat=Chat(id=chat_id, type=chat_type),
         from_user=TelegramUser(id=chat_id, is_bot=False, first_name="Player"),
         text=text,
     )

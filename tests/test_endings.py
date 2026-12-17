@@ -92,6 +92,12 @@ def test_render_ending_includes_the_seed_link_when_available() -> None:
     assert TR.t("seed_link_line", link=link) in rendered
 
 
+def test_render_ending_includes_achievements_when_present() -> None:
+    rendered = render_ending(TR, _story(), achievements=("first_ending",))
+
+    assert TR.t("end_achievements", achievements=TR.t("achievement_first_ending")) in rendered
+
+
 def test_ending_keyboard_offers_export_read_and_new() -> None:
     markup = ending_keyboard(TR, "s1")
     buttons = [button for row in markup.inline_keyboard for button in row]
@@ -279,6 +285,7 @@ async def test_send_ending_card_falls_back_to_text_when_cover_fails(
     assert bot.photos == []
     assert sent
     assert story.title in str(sent[-1]["text"])
+    assert TR.t("achievement_first_ending") in str(sent[-1]["text"])
     assert sent[-1]["reply_markup"] is not None
 
 

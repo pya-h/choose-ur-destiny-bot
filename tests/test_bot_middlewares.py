@@ -77,6 +77,34 @@ async def test_user_middleware_attaches_existing_session_to_native_stop() -> Non
     assert received["session"] is expected
 
 
+async def test_user_middleware_resolves_the_user_for_an_inline_query(
+    repository: Repository,
+) -> None:
+    from aiogram.types import InlineQuery
+    from aiogram.types import User as TelegramUser
+
+    middleware = UserMiddleware(repository, SessionRegistry())
+    update = Update(
+        update_id=4,
+        inline_query=InlineQuery(
+            id="iq1",
+            from_user=TelegramUser(id=7, is_bot=False, first_name="P"),
+            query="",
+            offset="",
+        ),
+    )
+    received: dict[str, Any] = {}
+
+    async def handler(event: TelegramObject, data: dict[str, Any]) -> object:
+        received.update(data)
+        return None
+
+    await middleware(handler, update, {})
+
+    assert isinstance(received.get("user"), User)
+    assert received["user"].user_id == 7
+
+
 async def test_error_boundary_logs_and_replies_friendly(
     repository: Repository, caplog: object
 ) -> None:

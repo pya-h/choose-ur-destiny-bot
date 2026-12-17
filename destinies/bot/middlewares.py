@@ -72,7 +72,14 @@ def _event_from_user(event: TelegramObject) -> TelegramUser | None:
     direct = getattr(event, "from_user", None)
     if isinstance(direct, TelegramUser):
         return direct
-    for attr in ("message", "edited_message", "callback_query", "business_message"):
+    for attr in (
+        "message",
+        "edited_message",
+        "callback_query",
+        "inline_query",
+        "chosen_inline_result",
+        "business_message",
+    ):
         inner = getattr(event, attr, None)
         if inner is not None:
             found = getattr(inner, "from_user", None)

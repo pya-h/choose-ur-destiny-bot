@@ -5,8 +5,11 @@ the bot writes a scene, and you type whatever you want to do next. There are no
 fixed choice lists and no "press 1 to attack": the narrator reacts to free-form
 actions, one short section at a time.
 
-**Status: playable.** Phases 0-14 are complete; the v0.2 improvement plan is
-in progress.
+**Status: v0.2 complete.** Phases 0-14 and the v0.2 improvements (streaming modes,
+reply keyboard, free-model catalog, PDF/EPUB layout, random setup and the
+creative features) are implemented and covered by offline tests and a
+temp-DB smoke run. Live Telegram client and Docker image smoke checks still
+need a real bot token and registry access.
 
 ## Requirements
 
@@ -17,13 +20,29 @@ in progress.
 ## Features
 
 - Free-form actions with off-story actions rejected; one short section at a time.
-- Live story drafts in private chats, with sentence-paced edit fallback and a
-  final-only mode; undo and recap ("Previously on…"). Live is the default;
-  Telegram draft Stop and `/stop` cancel an active generation.
-- Suggest, Surprise me, Codex.
-- A persistent keyboard that follows the chat: menu shortcuts, in-story Recap/Codex/End
-  story, and Export/Cover/New story after an ending.
+- Story setup: pick a genre, optional premise, optional hero name, POV, tone,
+  difficulty and section length, or tap **Random story** to randomize all of
+  them (with Reroll). Confirmation cards show every choice with one-tap edit
+  buttons, generated story titles, and a shareable seed link
+  (`t.me/<bot>?start=seed_…`) that reopens the same setup.
+- Fate dice: an optional per-story d20 roll for balanced/brutal stories, shown
+  under each section and stored with the turn.
+- Hero status line: health, location, inventory and companions from the story
+  meta are merged under each changed section and shown in full in Codex.
+- Streaming: **Live** native Telegram drafts by default in private chats, with
+  sentence-paced **Edit** fallback (and automatic fallback if drafts are
+  unavailable), plus **Off** (final text only). Typing indicator in every mode.
+  Native draft Stop and `/stop` cancel an active generation without saving partial
+  text.
+- State-synced persistent reply keyboard (menu / playing / finished shortcuts);
+  in-story inline controls stay on the section: Recap, Undo, Retry, Suggest,
+  Surprise, Codex, End story.
+- Suggest, Surprise me, Codex (canon facts and hero sheet), Recap ("Previously
+  on…"), Undo, Retry last section.
 - Typographic cover image (PNG; embedded in PDF/EPUB exports).
+- Ending card: cover photo with title, ending type, turns, words, reading time,
+  fate-roll summary, newly unlocked achievements and the seed link; abandoned
+  stories get the text ending.
 - Achievements: first story, first ending, genre explorer, 50 turns, 10k words,
   brutal survivor; `/achievements` lists them.
 - Daily challenge (`/daily`): date-seeded genre and premise, one attempt per day,
@@ -32,10 +51,19 @@ in progress.
   PNG.
 - Full-text search (`/search <words>`) across your stories; read matching stories
   from the results.
-- Exports: PDF, EPUB, Markdown, TXT.
+- What-if branch: from a story's view under My stories, pick any section
+  and **Branch here** to copy it into a new active story.
+- Inline share: type `@<bot>` in any chat to share one of your finished stories
+  or recent passages with a **Play your own** deep link (enable inline mode for
+  the bot in BotFather first).
+- Weekly digest: opt in under Settings → Weekly digest to get at most one
+  message per week recapping an unfinished story with a Continue button and
+  one-tap opt-out; off by default.
+- Exports: PDF, EPUB, Markdown, TXT with localized labels, Unicode filenames,
+  bundled Literata (Latin) and Vazirmatn (Persian), and correct RTL layout.
 - Six languages (English, Persian, Dutch, Spanish, German, French); Persian is RTL.
 - Provider fallback chain (Gemini, Groq, OpenRouter, Cloudflare, Ollama) with
-  per-provider rate limits and health checks.
+  per-provider rate limits, health checks and reasoning-model reserves.
 
 ## Commands
 
@@ -51,7 +79,7 @@ in progress.
 | `/help` | How free-form play works |
 | `/about` | About the bot, privacy note |
 | `/language` | Change UI and story language |
-| `/settings` | Defaults (POV, tone, difficulty, section length), model, streaming, export format, data export/delete |
+| `/settings` | Defaults (POV, tone, difficulty, section length), model, streaming (Live/Edit/Off), export format, weekly digest, data export/delete |
 | `/stats` | Stories started/finished, turns, words, favourite genre, streak |
 | `/stop` | Stop an active generation, or end the current story (with confirmation) |
 | `/export` | Export a story as PDF, EPUB, Markdown or TXT |
@@ -61,6 +89,11 @@ in progress.
 | `/quote` | Pick a recent passage (or `/quote <text>`) and render a quote card |
 | `/search <words>` | Full-text search across your stories |
 | `/cancel` | Cancel the current new-story flow |
+
+The persistent reply keyboard mirrors the current mode (menu, playing, finished)
+and its buttons trigger the same actions as the commands; inline buttons handle
+setup choices, in-story controls, endings and pickers. Slash commands remain
+available at all times.
 
 ## Quick start
 
@@ -79,6 +112,7 @@ important ones; `.env.example` documents every variable:
 | Variable | Default | Purpose |
 |---|---|---|
 | `TELEGRAM_BOT_TOKEN` | — | Bot token from @BotFather (required to run) |
+| `TELEGRAM_BOT_USERNAME` | empty | Optional bot username for deep links; if empty, taken from `bot.me()` at startup |
 | `LLM_PROVIDERS` | all five | Comma-separated provider order |
 | `LLM_PRIMARY` | `gemini` | Provider `Auto` tries first |
 | `LLM_DISABLED` | empty | Providers to ignore without deleting their keys, e.g. `groq` |
@@ -134,9 +168,28 @@ in the language they were written in.
 ### PDF notes
 
 PDF export uses WeasyPrint, which needs Pango/Cairo/GObject system libraries
-(`libpango`, `libcairo`, `libgobject`). If they are missing the bot reports a
-clear error and still offers EPUB, Markdown and TXT. Latin text uses Literata
-when the system has it, Persian uses the bundled Vazirmatn.
+(`libpango`, `libcairo`, `libgobject`, plus `libraqm` for Pillow shaping in cover
+and quote cards). If they are missing the bot reports a clear error and still
+offers EPUB, Markdown and TXT. Both Literata (Latin) and Vazirmatn (Persian) are
+bundled under `destinies/assets/fonts/`, so exported PDFs/EPUBs look the same on
+every machine; Persian books use right-to-left pages, mirrored margins, Persian
+numerals and no Latin drop caps. Labels in Markdown/TXT/EPUB/PDF are localized.
+
+## Streaming modes
+
+Settings → Streaming chooses how narration is delivered:
+
+- **Live** (default): Telegram native `sendMessageDraft` in private chats, with a
+  native Stop button. If drafts are unavailable for that chat, the bot falls back
+  to Edit for that chat and remembers the fallback in a bounded cache.
+- **Edit**: a placeholder message updated sentence by sentence (groups always use
+  this).
+- **Off**: only the completed section is sent.
+
+Both Live and Edit flush after two new complete sentences (and at least one
+second), force a flush after three seconds, and share a one-second per-chat
+pacer; a typing indicator stays alive. `/stop` and End story cancel an active
+generation, including Edit/Off; a cancelled generation is not persisted.
 
 ## Development
 
@@ -168,8 +221,11 @@ docker build -t destinies .
 docker run --env-file .env -v destinies-data:/app/data destinies
 ```
 
-The image installs Pango/Cairo for PDF export. `--healthcheck` can be run against
-the same environment: `docker run --env-file .env destinies --healthcheck`.
+The image installs Pango/Cairo/GObject and `libraqm` for PDF export and image
+shaping, and the bot runs as a non-root user with a pre-owned `/app/data`.
+`--healthcheck` can be run against the same environment:
+`docker run --env-file .env destinies --healthcheck`. The first build needs
+access to Docker Hub (for the base image) and `ghcr.io` (for uv).
 
 ### systemd
 
@@ -180,7 +236,8 @@ journald's own settings (`SystemMaxUse=`) or logrotate if you redirect to a file
 
 1. Create a bot with [@BotFather](https://t.me/BotFather) and copy the token.
 2. Get at least one provider key (Gemini, Groq, OpenRouter, Cloudflare) or run Ollama locally.
-3. `cp .env.example .env`, set `TELEGRAM_BOT_TOKEN` and the provider key.
+3. `cp .env.example .env`, set `TELEGRAM_BOT_TOKEN` (and optionally
+   `TELEGRAM_BOT_USERNAME`) and at least one provider key.
 4. `uv sync && uv run python -m destinies --healthcheck` (must exit 0).
 5. `uv run python -m destinies`, open the bot, `/start`, pick a language, play.
 
@@ -209,7 +266,12 @@ To restore, stop the bot and replace `data/destinies.db` (and remove any
 - Story quality depends on the model; free tiers have rate limits and outages.
   The bot falls back between providers and keeps stories resumable.
 - Telegram messages are plain text; fonts and typography only apply to exported
-  PDF/EPUB and the cover/quote images.
+  PDF/EPUB, the cover card and quote cards. Native Live drafts work only in
+  private chats; groups use Edit.
+- Inline sharing requires inline mode enabled for the bot in BotFather
+  (`/setinline`).
+- The weekly digest is opt-in, sent at most once per week per user, and uses no
+  LLM call; the last-sent time is persisted.
 - Only PDF, EPUB, Markdown and TXT exports are supported; there is no web UI,
   no voice, and no multiplayer.
 - A user can only read, export or delete their own rows. Settings → Privacy
@@ -222,9 +284,9 @@ To restore, stop the bot and replace `data/destinies.db` (and remove any
 | `destinies/` | bot package |
 | `destinies/bot/` | aiogram wiring, routers, draft/edit stream renderers |
 | `destinies/llm/` | OpenAI-compatible streaming client and provider router |
-| `destinies/story/` | story state, prompts, context assembly, achievements, daily seed |
+| `destinies/story/` | story state, prompts, context, achievements, daily seed, seeds, branch, hero state |
 | `destinies/db/` | SQLite connection, migrations, queries |
-| `destinies/export/` | PDF, EPUB, Markdown, TXT, cover and quote cards |
+| `destinies/export/` | PDF, EPUB, Markdown, TXT, cover and quote cards, bundled fonts |
 | `deploy/` | systemd unit example |
 | `tests/` | unit and integration tests (network is blocked) |
 

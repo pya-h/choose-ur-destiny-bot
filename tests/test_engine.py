@@ -587,6 +587,23 @@ async def test_fate_dice_roll_is_prompted_and_stored_in_meta(repository: Reposit
     assert stored.fate_dice is True
 
 
+async def test_opening_drops_a_model_supplied_fate(repository: Repository) -> None:
+    # the opening never rolls dice, so a fate the model invents must not surface
+    opening_with_fate = (
+        "The lanterns went out.\n[[DESTINY_META]]\n"
+        '{"status":"ongoing","synopsis":"dark","facts":[],"fate":15}\n[[/DESTINY_META]]'
+    )
+    engine, _ = _engine(repository, opening_with_fate)
+    setup = replace(_setup(), difficulty=Difficulty.BALANCED, fate_dice=True)
+
+    opening = await engine.start_story(setup)
+
+    assert opening.meta.fate is None
+    turns = await repository.recent_turns("story-1", 1)
+    assert turns[0].meta_json is not None
+    assert json.loads(turns[0].meta_json)["fate"] is None
+
+
 async def test_fate_dice_rolls_again_on_retry(repository: Repository) -> None:
     rolls = iter([3, 17])
     engine, _ = _engine(

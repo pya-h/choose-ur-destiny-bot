@@ -161,9 +161,11 @@ class StoryEngine:
         state_changed = has_state(effective_state) and effective_state != current_state
         effective_meta = meta.model_copy(
             update={
+                # the opening never rolls dice, so any model-supplied fate is dropped
+                "fate": None,
                 "state": effective_state
                 if meta.state is not None or has_state(effective_state)
-                else None
+                else None,
             }
         )
         effective_generation = replace(

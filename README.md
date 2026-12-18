@@ -5,6 +5,8 @@ the bot writes a scene, and you type whatever you want to do next. There are no
 fixed choice lists and no "press 1 to attack": the narrator reacts to free-form
 actions, one short section at a time.
 
+**Live version:** <https://t.me/choose_ur_destiny_bot>
+
 **Status: v0.2 complete.** Phases 0-14 and the v0.2 improvements (streaming modes,
 reply keyboard, free-model catalog, PDF/EPUB layout, random setup and the
 creative features) are implemented and covered by offline tests and a
@@ -21,7 +23,8 @@ need a real bot token and registry access.
 
 - Free-form actions with off-story actions rejected; one short section at a time.
 - Story setup: pick a genre, optional premise, optional hero name, POV, tone,
-  difficulty and section length, or tap **Random story** to randomize all of
+  difficulty and section length, plus an optional fate dice (only for
+  balanced and brutal stories), or tap **Random story** to randomize all of
   them (with Reroll). Confirmation cards show every choice with one-tap edit
   buttons, generated story titles, and a shareable seed link
   (`t.me/<bot>?start=seed_…`) that reopens the same setup.

@@ -168,3 +168,50 @@ def test_limiter_has_one_bucket_per_provider() -> None:
     assert limiter.bucket_for(ProviderModel("gemini", "any")) is not limiter.bucket_for(
         ProviderModel("groq", "any")
     )
+
+
+async def test_release_request_refunds_the_reservation() -> None:
+    clock = Clock(NOW)
+    bucket = TokenBucket(rpm=2, rpd=0, tpm=100, clock=clock)
+
+    assert await bucket.try_reserve(60) is None
+    assert bucket.snapshot().requests_this_minute == 1
+    assert bucket.snapshot().tokens_this_minute == 60
+
+    bucket.release_request(60)
+
+    snapshot = bucket.snapshot()
+    assert snapshot.requests_this_minute == 0
+    assert snapshot.requests_today == 0
+    assert snapshot.tokens_this_minute == 0
+
+
+async def test_release_request_after_minute_rollover_keeps_new_minute_counts() -> None:
+    clock = Clock(NOW)
+    bucket = TokenBucket(rpm=2, rpd=0, tpm=0, clock=clock)
+
+    assert await bucket.try_reserve(0) is None
+    clock.now += timedelta(minutes=1)
+    assert await bucket.try_reserve(0) is None
+
+    # the stale release belongs to the closed minute; it must not touch the new one
+    bucket.release_request(0)
+
+    snapshot = bucket.snapshot()
+    assert snapshot.requests_this_minute == 1
+    assert snapshot.requests_today == 2
+
+
+async def test_refund_tokens_after_minute_rollover_does_not_undercount() -> None:
+    clock = Clock(NOW)
+    bucket = TokenBucket(rpm=2, rpd=0, tpm=100, clock=clock)
+
+    assert await bucket.try_reserve(60) is None
+    clock.now += timedelta(minutes=1)
+    assert await bucket.try_reserve(0) is None
+
+    bucket.refund_tokens(60)
+
+    snapshot = bucket.snapshot()
+    assert snapshot.tokens_this_minute == 0
+    assert snapshot.requests_this_minute == 1

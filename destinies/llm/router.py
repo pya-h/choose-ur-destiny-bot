@@ -155,6 +155,7 @@ class LlmRouter:
                 started = False
                 usage_recorded = False
                 succeeded = False
+                call_started = False
                 chars = 0
                 ttft_ms: int | None = None
                 attempt_started_at: float | None = None
@@ -175,6 +176,7 @@ class LlmRouter:
                             loop.time() + self._config.first_token_timeout_seconds
                         )
                         stream = self._client.stream_chat(registered.spec, ref.model, request)
+                        call_started = True
                         async with contextlib.aclosing(stream):
                             while True:
                                 timeout = (
@@ -279,6 +281,7 @@ class LlmRouter:
                             if error.retry_after is not None
                             else self._backoff(attempt)
                         )
+                        wait = self._wait_for_health_cooldown(ref, wait)
                         if rate_limit_retries >= self._config.max_rate_limit_retries:
                             failures.append(f"{ref}: rate limit retry budget exhausted")
                             break
@@ -345,6 +348,11 @@ class LlmRouter:
                         break
                     wait = self._backoff(attempt)
                     wait_started_at = self._monotonic()
+                    yield StreamStatus(
+                        kind=StreamStatusKind.RETRYING,
+                        provider=ref,
+                        wait_seconds=wait,
+                    )
                     await self._sleep(wait)
                     queue_wait_seconds += max(0.0, self._monotonic() - wait_started_at)
                     attempt += 1
@@ -365,7 +373,12 @@ class LlmRouter:
 
                 finally:
                     if not usage_recorded and not succeeded:
-                        bucket.refund_tokens(estimated)
+                        if call_started:
+                            # the call started but produced no usage
+                            bucket.refund_tokens(estimated)
+                        else:
+                            # the reservation never reached a provider call
+                            bucket.release_request(estimated)
 
             if index + 1 < len(candidates):
                 logger.warning(
@@ -430,6 +443,19 @@ class LlmRouter:
 
     def _has_usable_candidate(self, candidates: tuple[RegisteredModel, ...]) -> bool:
         return any(self._health.is_usable(item.ref) for item in candidates)
+
+    def _wait_for_health_cooldown(self, ref: ProviderModel, wait: float) -> float:
+        """Extend a retry wait to the provider's health cooldown, if any.
+
+        A 429 records a cooldown on the provider health registry; a retry
+        must not start while the provider is still cooling down.
+        """
+        state = self._health.state(ref)
+        if state.retry_at is not None:
+            remaining = max(0.0, (state.retry_at - self._clock()).total_seconds())
+            if remaining > wait:
+                return remaining
+        return wait
 
     def _cooldown_wait(self, status: HealthStatus, retry_at: datetime | None) -> float | None:
         if status is not HealthStatus.COOLDOWN or retry_at is None:

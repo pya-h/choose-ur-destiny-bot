@@ -299,6 +299,9 @@ async def _deliver(
         try:
             await streaming.start()
             run_watch = Stopwatch()
+            baseline_story = (
+                await repository.get_active_story(user_id) if repository is not None else None
+            )
             try:
                 async with asyncio.timeout(config.turn_timeout_seconds):
                     result = await runner(sink)
@@ -314,6 +317,19 @@ async def _deliver(
                     },
                 )
                 footer = translator.t("turn_timeout")
+                if repository is not None:
+                    current = await repository.get_active_story(user_id)
+                    if (baseline_story is None) != (current is None) or (
+                        baseline_story is not None
+                        and current is not None
+                        and current.updated_at != baseline_story.updated_at
+                    ):
+                        # the deadline can land after the engine committed the
+                        # story but before the post-commit persistence finished
+                        logger.warning(
+                            "turn timed out after the story was committed",
+                            extra={"event": "turn_timeout_after_commit", "user_id": user_id},
+                        )
             if result is not None:
                 if result.error is not None:
                     outcome = "error"
@@ -444,17 +460,20 @@ async def _finalize_quiet(
     footer: str | None,
     reply_markup: InlineKeyboardMarkup | None,
 ) -> None:
-    """Finalize in `finally`; never let a rendering error mask the original outcome."""
+    """Finalize in `finally`; never let a rendering error mask the original outcome.
+
+    The finalize coroutine is awaited to completion (no shield) so the
+    session lock is held until the final render is done; a cancellation
+    arriving during finalize is preserved instead of being swallowed.
+    """
     try:
-        await asyncio.shield(
-            streaming.finalize(
-                final_text=final_text,
-                footer=footer,
-                reply_markup=reply_markup,
-            )
+        await streaming.finalize(
+            final_text=final_text,
+            footer=footer,
+            reply_markup=reply_markup,
         )
     except asyncio.CancelledError:
-        return  # shield keeps the inner render running; re-raise original cancellation
+        raise
     except Exception:
         logger.exception("failed to finalize streaming", extra={"event": "finalize_error"})
 
@@ -658,6 +677,7 @@ async def on_suggest(
         return
     session.suggestions_story_id = story.id
     session.suggestions = suggestions
+    session.suggestions_story_updated_at = story.updated_at
     buttons = [
         InlineKeyboardButton(
             text=suggestion[:_SUGGESTION_LABEL_LENGTH],
@@ -696,10 +716,17 @@ async def on_suggest_pick(
     async def prepare() -> TurnRunner | str:
         active = await repository.get_active_story(user.user_id)
         suggestions = session.suggestions if session.suggestions_story_id == story_id else ()
-        if active is None or active.id != story_id or not index < len(suggestions):
+        if (
+            active is None
+            or active.id != story_id
+            or session.suggestions_story_updated_at is None
+            or active.updated_at != session.suggestions_story_updated_at
+            or not index < len(suggestions)
+        ):
             return "ns_stale"
         action = suggestions[index]
         session.suggestions_story_id, session.suggestions = None, ()
+        session.suggestions_story_updated_at = None
         return _action_runner(engine, active, action, user.preferences.preferred)
 
     result = await _deliver(

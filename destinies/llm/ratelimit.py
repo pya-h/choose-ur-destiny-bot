@@ -31,6 +31,15 @@ class BucketSnapshot:
     tokens_this_minute: int
 
 
+@dataclass(slots=True)
+class _Reservation:
+    """A reserved request: the quota it charged and the window it belongs to."""
+
+    estimated_tokens: int
+    minute: datetime
+    day: date
+
+
 class TokenBucket:
     def __init__(
         self,
@@ -53,6 +62,7 @@ class TokenBucket:
         self._minute_requests = 0
         self._day_requests = 0
         self._minute_tokens = 0
+        self._reservations: list[_Reservation] = []
 
     def _roll(self) -> None:
         now = self._clock()
@@ -64,6 +74,11 @@ class TokenBucket:
         if now.date() != self._day:
             self._day = now.date()
             self._day_requests = 0
+
+    def _same_window(self) -> bool:
+        """Whether the bucket counters still belong to the current minute/day."""
+        now = self._clock()
+        return now.replace(second=0, microsecond=0) == self._minute and now.date() == self._day
 
     def wait_info(self, estimated_tokens: int) -> RateLimitWait | None:
         self._roll()
@@ -112,6 +127,7 @@ class TokenBucket:
             self._minute_requests += 1
             self._day_requests += 1
             self._minute_tokens += estimated_tokens
+            self._reservations.append(_Reservation(estimated_tokens, self._minute, self._day))
             return None
 
     async def acquire(
@@ -141,12 +157,50 @@ class TokenBucket:
         await self._sleep(seconds)
 
     def record_usage(self, actual_tokens: int, estimated_tokens: int) -> None:
+        reservation = self._take_reservation(estimated_tokens)
+        same_window = (
+            reservation is not None
+            and reservation.minute == self._minute
+            and reservation.day == self._day
+        )
         self._roll()
-        self._minute_tokens = max(0, self._minute_tokens + actual_tokens - estimated_tokens)
+        if same_window:
+            self._minute_tokens = max(0, self._minute_tokens + actual_tokens - estimated_tokens)
+        else:
+            # the reservation belonged to a closed window; only the actual usage applies
+            self._minute_tokens = max(0, self._minute_tokens + actual_tokens)
 
     def refund_tokens(self, estimated_tokens: int) -> None:
-        self._roll()
+        self._take_reservation(estimated_tokens)
+        if not self._same_window():
+            # the estimate belonged to a closed window; nothing to refund
+            return
         self._minute_tokens = max(0, self._minute_tokens - estimated_tokens)
+
+    def release_request(self, estimated_tokens: int) -> None:
+        """Undo a reservation whose provider call never started.
+
+        A request is recorded only when the provider call starts, so a
+        reservation that never reached the call is refunded here: the
+        request counts and the reserved token estimate are removed while
+        they still belong to the current window.
+        """
+        reservation = self._take_reservation(estimated_tokens)
+        if reservation is None or (
+            reservation.minute != self._minute or reservation.day != self._day
+        ):
+            # the reservation belonged to a closed window; nothing to undo
+            return
+        self._minute_requests = max(0, self._minute_requests - 1)
+        self._day_requests = max(0, self._day_requests - 1)
+        self._minute_tokens = max(0, self._minute_tokens - estimated_tokens)
+
+    def _take_reservation(self, estimated_tokens: int) -> _Reservation | None:
+        """Remove and return the oldest reservation for this estimate."""
+        for index in range(len(self._reservations)):
+            if self._reservations[index].estimated_tokens == estimated_tokens:
+                return self._reservations.pop(index)
+        return None
 
     def snapshot(self) -> BucketSnapshot:
         self._roll()

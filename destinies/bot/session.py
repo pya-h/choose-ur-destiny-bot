@@ -7,6 +7,7 @@ import contextlib
 import time
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from dataclasses import dataclass, field
+from datetime import datetime
 from enum import StrEnum
 
 
@@ -121,6 +122,8 @@ class PlaySession:
     chat_mode: ChatMode | None = None
     suggestions_story_id: str | None = None
     suggestions: tuple[str, ...] = ()
+    # updated_at of the story the suggestions were generated from
+    suggestions_story_updated_at: datetime | None = None
     touched_at: float = 0.0
     draft_support: DraftSupportRegistry = field(default_factory=DraftSupportRegistry)
     preview_pacer: PreviewUpdatePacer = field(default_factory=PreviewUpdatePacer)

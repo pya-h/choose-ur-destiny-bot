@@ -5,7 +5,7 @@ import json
 import logging
 from collections.abc import AsyncGenerator
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import cast
 
 import pytest
@@ -22,7 +22,7 @@ from destinies.bot.session import (
     PreviewUpdatePacer,
     SessionRegistry,
 )
-from destinies.bot.streaming import render_chunks
+from destinies.bot.streaming import StreamingMessage, render_chunks
 from destinies.config import ProviderSpec
 from destinies.db.repository import Repository, StoryConflictError
 from destinies.llm.errors import ProviderStreamError
@@ -613,6 +613,69 @@ async def test_deliver_finalize_failure_does_not_mask_or_crash(
     assert result.persisted is True
 
 
+async def test_finalize_quiet_awaits_the_render_to_completion() -> None:
+    class GatedStreaming:
+        def __init__(self) -> None:
+            self.started = asyncio.Event()
+            self.release = asyncio.Event()
+            self.finished = False
+
+        async def finalize(
+            self,
+            *,
+            final_text: str | None,
+            footer: str | None,
+            reply_markup: object | None,
+        ) -> None:
+            self.started.set()
+            await self.release.wait()
+            self.finished = True
+
+    streaming = GatedStreaming()
+    task = asyncio.create_task(
+        play._finalize_quiet(  # pyright: ignore[reportPrivateUsage]
+            cast("StreamingMessage", streaming),
+            final_text=None,
+            footer=None,
+            reply_markup=None,
+        )
+    )
+    await asyncio.wait_for(streaming.started.wait(), timeout=1.0)
+    streaming.release.set()
+    await task
+    assert streaming.finished
+
+
+async def test_finalize_quiet_preserves_cancellation_during_finalize() -> None:
+    class BlockingStreaming:
+        def __init__(self) -> None:
+            self.started = asyncio.Event()
+
+        async def finalize(
+            self,
+            *,
+            final_text: str | None,
+            footer: str | None,
+            reply_markup: object | None,
+        ) -> None:
+            self.started.set()
+            await asyncio.Event().wait()
+
+    streaming = BlockingStreaming()
+    task = asyncio.create_task(
+        play._finalize_quiet(  # pyright: ignore[reportPrivateUsage]
+            cast("StreamingMessage", streaming),
+            final_text=None,
+            footer=None,
+            reply_markup=None,
+        )
+    )
+    await asyncio.wait_for(streaming.started.wait(), timeout=1.0)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+
 async def test_deliver_local_invalid_reason_is_localized(monkeypatch: pytest.MonkeyPatch) -> None:
     transport = FakeTransport()
     _patch_transport(monkeypatch, transport)
@@ -714,6 +777,33 @@ async def test_stale_suggestion_from_another_story_is_rejected(repository: Repos
     await repository.upsert_user(1, "p", "P", NOW)
     await repository.create_story(_story("s2"))
     session = PlaySession(suggestions_story_id="s1", suggestions=("Run.",))
+    message, sent = make_message()
+    callback, _ = make_callback(encode("suggest_pick", "s1", "0"), message=message, user_id=1)
+
+    await play.on_suggest_pick(
+        callback,
+        TR,
+        _user(),
+        repository,
+        session,
+        cast("StoryEngine", object()),
+        cast("Bot", object()),
+    )
+
+    assert [item["text"] for item in sent] == [TR.t("ns_stale")]
+    assert session.suggestions == ("Run.",)
+
+
+async def test_on_suggest_pick_rejects_a_story_that_changed(repository: Repository) -> None:
+    await repository.upsert_user(1, "p", "P", NOW)
+    story = _story("s1")
+    await repository.create_story(story)
+    session = PlaySession(
+        suggestions_story_id="s1",
+        suggestions=("Run.",),
+        # the stored updated_at no longer matches the story in the repository
+        suggestions_story_updated_at=story.updated_at + timedelta(seconds=1),
+    )
     message, sent = make_message()
     callback, _ = make_callback(encode("suggest_pick", "s1", "0"), message=message, user_id=1)
 

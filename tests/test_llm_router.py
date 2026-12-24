@@ -15,6 +15,7 @@ from destinies.llm.errors import (
 from destinies.llm.health import HealthRegistry, HealthStatus
 from destinies.llm.ratelimit import RateLimiter
 from destinies.llm.router import LlmRouter, RouterConfig
+from destinies.llm.tokens import estimate_tokens
 from destinies.llm.types import (
     ChatMessage,
     ChatRequest,
@@ -188,9 +189,12 @@ async def test_retries_within_a_provider_then_falls_back() -> None:
 
     events = await harness.collect()
 
-    assert isinstance(events[0], StreamStarted)
-    assert events[0].provider == GROQ
-    assert events[0].fallback_from is None
+    retry_status = next(event for event in events if isinstance(event, StreamStatus))
+    assert retry_status.kind is StreamStatusKind.RETRYING
+    assert retry_status.provider == GEMINI
+    started = next(event for event in events if isinstance(event, StreamStarted))
+    assert started.provider == GROQ
+    assert started.fallback_from is None
     assert [event.text for event in events if isinstance(event, TextDelta)] == ["Hello"]
     assert harness.client.calls == [
         ("gemini", "gemini-model"),
@@ -321,6 +325,34 @@ async def test_rate_limit_429_respects_the_queue_wait_and_retry_caps() -> None:
     assert "rate limit retry budget exhausted" in str(retry_info.value)
     assert retry_harness.delays == [1.0]
     assert len(retry_harness.client.calls) == 2
+
+
+async def test_rate_limit_retry_without_retry_after_waits_for_the_health_cooldown() -> None:
+    harness = Harness(
+        {
+            "gemini": [
+                [ProviderHTTPError("gemini", 429, "slow down")],
+                [text("recovered")],
+            ],
+        },
+        specs={"gemini": provider_spec("gemini")},
+        max_attempts=1,
+        max_queue_wait_seconds=120.0,
+    )
+
+    events = await harness.collect()
+
+    assert harness.client.calls == [
+        ("gemini", "gemini-model"),
+        ("gemini", "gemini-model"),
+    ]
+    # without retry_after the health cooldown (60s) replaces the short backoff
+    assert harness.delays == [pytest.approx(60.0)]
+    statuses = [event for event in events if isinstance(event, StreamStatus)]
+    assert len(statuses) == 1
+    assert statuses[0].kind is StreamStatusKind.RATE_LIMITED
+    assert statuses[0].wait_seconds == pytest.approx(60.0)
+    assert [event.text for event in events if isinstance(event, TextDelta)] == ["recovered"]
 
 
 async def test_content_policy_400_does_not_fall_back() -> None:
@@ -632,6 +664,61 @@ async def test_cancelling_during_rate_limit_wait_does_not_charge_the_bucket() ->
     assert client.calls == []
     assert limiter.bucket_for(GEMINI).snapshot().requests_this_minute == 1
     assert limiter.bucket_for(GEMINI).snapshot().requests_today == 1
+
+
+async def test_cancelling_while_waiting_for_capacity_releases_the_rate_reservation() -> None:
+    started = asyncio.Event()
+    release = asyncio.Event()
+    client = GateClient(started, release)
+    registry = registry_of({"gemini": provider_spec("gemini")})
+    limiter = RateLimiter(registry.models)
+    router = LlmRouter(
+        client=client,
+        registry=registry,
+        limiter=limiter,
+        health=HealthRegistry(),
+        config=RouterConfig(
+            max_concurrent=1,
+            first_token_timeout_seconds=1.0,
+            stream_idle_timeout_seconds=1.0,
+        ),
+        sleep=_noop_sleep,
+        rng=lambda: 0.0,
+    )
+    bucket = limiter.bucket_for(GEMINI)
+
+    async def collect() -> list[str]:
+        return await _drain_texts(router.stream(REQUEST))
+
+    first = asyncio.create_task(collect())
+    await asyncio.wait_for(started.wait(), timeout=1.0)
+
+    second_stream = router.stream(REQUEST)
+    status = await asyncio.wait_for(anext(second_stream), timeout=1.0)
+    assert isinstance(status, StreamStatus)
+    assert status.kind is StreamStatusKind.WAITING_CAPACITY
+
+    # the second stream reserved rate quota, then waits for the capacity slot
+    assert bucket.snapshot().requests_this_minute == 2
+
+    second_task = asyncio.create_task(_drain_texts(second_stream))
+    second_task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await second_task
+    await second_stream.aclose()
+
+    # the cancelled attempt never started a provider call, so its reservation
+    # (request count + token estimate) must be released
+    snapshot = bucket.snapshot()
+    expected_tokens = sum(estimate_tokens(message.content) for message in REQUEST.messages) + (
+        REQUEST.max_tokens or 0
+    )
+    assert snapshot.requests_this_minute == 1
+    assert snapshot.requests_today == 1
+    assert snapshot.tokens_this_minute == expected_tokens
+
+    release.set()
+    assert await asyncio.wait_for(first, timeout=1.0) == ["first", " done"]
 
 
 async def test_transient_5xx_is_retried_on_the_same_provider() -> None:

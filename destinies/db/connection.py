@@ -19,7 +19,7 @@ class Database:
     def __init__(self, connection: aiosqlite.Connection) -> None:
         self._connection = connection
         self._lock = asyncio.Lock()
-        self._in_transaction = False
+        self._transaction_task: asyncio.Task[object] | None = None
 
     @classmethod
     async def open(cls, path: Path | str = ":memory:") -> Database:
@@ -39,13 +39,18 @@ class Database:
         await self._connection.execute(f"PRAGMA busy_timeout={_BUSY_TIMEOUT_MS}")
         await self._connection.commit()
 
+    def _check_not_transaction_owner(self) -> None:
+        task = asyncio.current_task()
+        if task is not None and self._transaction_task is task:
+            raise RuntimeError(
+                "database is in a transaction; use the connection yielded by transaction()"
+            )
+
     @asynccontextmanager
     async def _guard(self) -> AsyncGenerator[None, None]:
+        # check before waiting on the lock: the owner would otherwise deadlock itself
+        self._check_not_transaction_owner()
         async with self._lock:
-            if self._in_transaction:
-                raise RuntimeError(
-                    "database is in a transaction; use the connection yielded by transaction()"
-                )
             yield
 
     async def execute(self, sql: str, parameters: SqlParameters = ()) -> int:
@@ -80,10 +85,13 @@ class Database:
 
     @asynccontextmanager
     async def transaction(self) -> AsyncGenerator[aiosqlite.Connection, None]:
+        owner = asyncio.current_task()
+        if owner is None:
+            raise RuntimeError("database transactions require a running task")
+        if self._transaction_task is owner:
+            raise RuntimeError("nested transactions are not supported")
         async with self._lock:
-            if self._in_transaction:
-                raise RuntimeError("nested transactions are not supported")
-            self._in_transaction = True
+            self._transaction_task = owner
             try:
                 yield self._connection
                 await self._connection.commit()
@@ -91,7 +99,7 @@ class Database:
                 await self._connection.rollback()
                 raise
             finally:
-                self._in_transaction = False
+                self._transaction_task = None
 
     async def close(self) -> None:
         async with self._lock:

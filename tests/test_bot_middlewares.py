@@ -2,11 +2,16 @@ from __future__ import annotations
 
 from typing import Any, cast
 
+import pytest
 from aiogram.enums import ChatType
 from aiogram.types import Chat, MessageGenerationStopped, TelegramObject, Update
 
 from destinies.bot.i18n import translator_for
-from destinies.bot.middlewares import ErrorBoundaryMiddleware, UserMiddleware
+from destinies.bot.middlewares import (
+    ErrorBoundaryMiddleware,
+    UpdateDedupeMiddleware,
+    UserMiddleware,
+)
 from destinies.bot.session import PlaySession, SessionRegistry
 from destinies.db.repository import Repository
 from destinies.story.models import Language, User
@@ -119,3 +124,45 @@ async def test_error_boundary_logs_and_replies_friendly(
     assert result is None
     assert sent
     assert sent[-1]["text"] == LANG_ERROR
+
+
+async def test_update_dedupe_middleware_ignores_duplicate_update(
+    repository: Repository,
+) -> None:
+    middleware = UpdateDedupeMiddleware(repository)
+    update = Update(update_id=42)
+    handled: list[int] = []
+
+    async def handler(event: TelegramObject, data: dict[str, Any]) -> object:
+        _ = data
+        assert isinstance(event, Update)
+        handled.append(event.update_id)
+        return "done"
+
+    assert await middleware(handler, update, {}) == "done"
+    assert await middleware(handler, update, {}) is None
+    assert handled == [42]
+
+
+async def test_update_dedupe_releases_the_claim_if_the_handler_fails(
+    repository: Repository,
+) -> None:
+    middleware = UpdateDedupeMiddleware(repository)
+    update = Update(update_id=43)
+    attempts: list[int] = []
+
+    async def failing(event: TelegramObject, data: dict[str, Any]) -> object:
+        _ = event, data
+        attempts.append(43)
+        raise RuntimeError("crash")
+
+    async def succeeding(event: TelegramObject, data: dict[str, Any]) -> object:
+        _ = data
+        assert isinstance(event, Update)
+        attempts.append(event.update_id)
+        return "ok"
+
+    with pytest.raises(RuntimeError, match="crash"):
+        await middleware(failing, update, {})
+    assert await middleware(succeeding, update, {}) == "ok"
+    assert attempts == [43, 43]

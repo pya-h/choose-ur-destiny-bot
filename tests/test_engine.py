@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 import pytest
 
 from destinies.config import ProviderSpec
-from destinies.db.repository import Repository
+from destinies.db.repository import Repository, StoryConflictError
 from destinies.llm.errors import REFUSAL_MESSAGE, ProviderRefusalError, ProviderStreamError
 from destinies.llm.fake import fake_setup
 from destinies.llm.health import HealthRegistry
@@ -435,7 +435,7 @@ async def test_undo_restores_synopsis_codex_and_counters(repository: Repository)
 async def test_undo_on_an_empty_story_is_refused(repository: Repository) -> None:
     engine, _ = _engine(repository, _section("Rain fell."))
     result = await engine.start_story(_setup())
-    await repository.undo_from(result.story, 1)
+    await repository.undo_from(result.story, 1, expected_updated_at=result.story.updated_at)
 
     try:
         await engine.undo(result.story)
@@ -804,3 +804,42 @@ async def test_suggest_returns_up_to_three_in_world_actions(repository: Reposito
         "I turn back toward the square.",
         "I knock twice.",
     )
+
+
+async def test_take_action_rejects_a_stale_story_snapshot(repository: Repository) -> None:
+    engine, _ = _engine(repository, _section("The door opens."), _section("Stale prose."))
+    opening = await engine.start_story(_setup())
+    advanced_at = datetime(2026, 1, 2, tzinfo=UTC)
+    advanced = replace(opening.story, synopsis="changed elsewhere", updated_at=advanced_at)
+    await repository.commit_story(
+        advanced, (), create=False, expected_updated_at=opening.story.updated_at
+    )
+
+    with pytest.raises(StoryConflictError):
+        await engine.take_action(opening.story, "I open the door.")
+
+    stored = await repository.get_story(1, opening.story.id)
+    assert stored is not None
+    assert stored.synopsis == "changed elsewhere"
+    assert stored.updated_at == advanced_at
+    assert len(await repository.recent_turns(stored.id, 10)) == 1
+
+
+async def test_undo_rejects_a_stale_story_snapshot(repository: Repository) -> None:
+    engine, _ = _engine(repository, _section("First section."), _section("Second section."))
+    opening = await engine.start_story(_setup())
+    taken = await engine.take_action(opening.story, "I look around.")
+    advanced_at = datetime(2026, 1, 2, tzinfo=UTC)
+    advanced = replace(taken.story, synopsis="changed elsewhere", updated_at=advanced_at)
+    await repository.commit_story(
+        advanced, (), create=False, expected_updated_at=taken.story.updated_at
+    )
+
+    with pytest.raises(StoryConflictError):
+        await engine.undo(taken.story)
+
+    stored = await repository.get_story(1, taken.story.id)
+    assert stored is not None
+    assert stored.synopsis == "changed elsewhere"
+    assert stored.turn_count == taken.story.turn_count
+    assert len(await repository.recent_turns(stored.id, 10)) == 3

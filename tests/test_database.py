@@ -1,11 +1,13 @@
+import asyncio
 import sqlite3
+from dataclasses import replace
 from datetime import UTC, datetime
 
 import pytest
 
 from destinies.db.connection import Database
 from destinies.db.migrations import MIGRATIONS, SchemaTooNewError, apply_migrations
-from destinies.db.repository import Repository
+from destinies.db.repository import PendingTurn, Repository, StoryConflictError, StoryNotFoundError
 from destinies.db.seed import seed_demo
 from destinies.story.models import (
     POV,
@@ -290,10 +292,6 @@ async def test_hot_queries_use_their_indexes(database: Database) -> None:
 
 
 async def test_commit_story_wrong_user_rolls_back(repository: Repository) -> None:
-    from dataclasses import replace
-
-    from destinies.db.repository import PendingTurn, StoryNotFoundError
-
     story = make_story("s1", user_id=1)
     await repository.upsert_user(1, None, None, NOW)
     await repository.upsert_user(2, None, None, NOW)
@@ -304,7 +302,10 @@ async def test_commit_story_wrong_user_rolls_back(repository: Repository) -> Non
     intruder = replace(story, user_id=2, synopsis="hijack")
     with pytest.raises(StoryNotFoundError):
         await repository.commit_story(
-            intruder, (PendingTurn(TurnKind.NARRATOR, "x", None),), create=False
+            intruder,
+            (PendingTurn(TurnKind.NARRATOR, "x", None),),
+            create=False,
+            expected_updated_at=story.updated_at,
         )
     original = await repository.get_story(1, "s1")
     assert original is not None
@@ -315,10 +316,6 @@ async def test_commit_story_wrong_user_rolls_back(repository: Repository) -> Non
 async def test_undo_from_missing_story_cannot_touch_other_story_turns(
     repository: Repository,
 ) -> None:
-    from dataclasses import replace
-
-    from destinies.db.repository import PendingTurn, StoryNotFoundError
-
     story = make_story("s1", user_id=1)
     await repository.upsert_user(1, None, None, NOW)
     await repository.upsert_user(2, None, None, NOW)
@@ -328,18 +325,129 @@ async def test_undo_from_missing_story_cannot_touch_other_story_turns(
 
     wrong = replace(story, id="s1", user_id=2, synopsis="x")
     with pytest.raises(StoryNotFoundError):
-        await repository.undo_from(wrong, 1)
+        await repository.undo_from(wrong, 1, expected_updated_at=story.updated_at)
     assert len(await repository.recent_turns("s1", 10)) == 1
 
 
 async def test_commit_story_missing_story_creates_no_turns(repository: Repository) -> None:
-    from destinies.db.repository import PendingTurn, StoryNotFoundError
-
     story = make_story("ghost", user_id=1)
     await repository.upsert_user(1, None, None, NOW)
 
     with pytest.raises(StoryNotFoundError):
         await repository.commit_story(
-            story, (PendingTurn(TurnKind.NARRATOR, "x", None),), create=False
+            story,
+            (PendingTurn(TurnKind.NARRATOR, "x", None),),
+            create=False,
+            expected_updated_at=story.updated_at,
         )
     assert await repository.recent_turns("ghost", 10) == ()
+
+
+async def test_nested_database_call_from_transaction_owner_raises_immediately(
+    database: Database,
+) -> None:
+    await database.execute("CREATE TABLE probe (value INTEGER)")
+
+    async def nested_calls() -> None:
+        async with database.transaction() as connection:
+            await connection.execute("INSERT INTO probe (value) VALUES (1)")
+            with pytest.raises(RuntimeError, match="transaction"):
+                await asyncio.wait_for(database.execute("INSERT INTO probe VALUES (2)"), 0.05)
+            with pytest.raises(RuntimeError, match="transaction"):
+                await asyncio.wait_for(database.insert("INSERT INTO probe VALUES (3)"), 0.05)
+            with pytest.raises(RuntimeError, match="transaction"):
+                await asyncio.wait_for(database.fetch_one("SELECT COUNT(*) FROM probe"), 0.05)
+            with pytest.raises(RuntimeError, match="transaction"):
+                await asyncio.wait_for(database.fetch_all("SELECT * FROM probe"), 0.05)
+            with pytest.raises(RuntimeError, match="nested transactions"):
+                async with database.transaction():
+                    pass
+
+    await asyncio.wait_for(nested_calls(), 1.0)
+    rows = await database.fetch_all("SELECT value FROM probe ORDER BY value")
+    assert [int(row["value"]) for row in rows] == [1]
+
+
+async def test_other_task_waits_for_active_transaction_then_succeeds(database: Database) -> None:
+    await database.execute("CREATE TABLE probe (value INTEGER)")
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    order: list[str] = []
+
+    async def owner() -> None:
+        async with database.transaction() as connection:
+            await connection.execute("INSERT INTO probe (value) VALUES (1)")
+            entered.set()
+            await release.wait()
+            order.append("owner-commit")
+
+    async def waiter() -> None:
+        await entered.wait()
+        task = asyncio.create_task(database.execute("INSERT INTO probe (value) VALUES (2)"))
+        await asyncio.sleep(0)
+        assert not task.done()
+        order.append("waiter-waiting")
+        release.set()
+        await task
+        order.append("waiter-committed")
+
+    await asyncio.wait_for(asyncio.gather(owner(), waiter()), 1.0)
+    assert order == ["waiter-waiting", "owner-commit", "waiter-committed"]
+    rows = await database.fetch_all("SELECT value FROM probe ORDER BY value")
+    assert [int(row["value"]) for row in rows] == [1, 2]
+
+
+async def test_cancelled_transaction_releases_ownership_and_lock(database: Database) -> None:
+    await database.execute("CREATE TABLE probe (value INTEGER)")
+    entered = asyncio.Event()
+
+    async def own() -> None:
+        async with database.transaction() as connection:
+            await connection.execute("INSERT INTO probe (value) VALUES (1)")
+            entered.set()
+            await asyncio.Future()
+
+    task = asyncio.create_task(own())
+    await entered.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    # the rolled-back transaction no longer blocks new work or poisons owner checks
+    async with database.transaction() as connection:
+        await connection.execute("INSERT INTO probe (value) VALUES (3)")
+    rows = await database.fetch_all("SELECT value FROM probe ORDER BY value")
+    assert [int(row["value"]) for row in rows] == [3]
+
+
+async def test_commit_story_stale_snapshot_raises_conflict(repository: Repository) -> None:
+    story = make_story("s1", updated_at=NOW)
+    await repository.upsert_user(1, None, None, NOW)
+    await repository.commit_story(
+        story, (PendingTurn(TurnKind.OPENING, "hello", None),), create=True
+    )
+    newer_at = datetime(2026, 1, 2, tzinfo=UTC)
+    newer = replace(story, synopsis="newer", updated_at=newer_at)
+    await repository.commit_story(newer, (), create=False, expected_updated_at=NOW)
+
+    stale = replace(
+        story,
+        synopsis="stale",
+        updated_at=datetime(2026, 1, 3, tzinfo=UTC),
+    )
+    with pytest.raises(StoryConflictError):
+        await repository.commit_story(
+            stale,
+            (PendingTurn(TurnKind.NARRATOR, "stale prose", None),),
+            create=False,
+            expected_updated_at=NOW,
+        )
+    stored = await repository.get_story(1, "s1")
+    assert stored is not None
+    assert stored.synopsis == "newer"
+    assert stored.updated_at == newer_at
+    assert len(await repository.recent_turns("s1", 10)) == 1
+
+    with pytest.raises(StoryConflictError):
+        await repository.undo_from(stale, 1, expected_updated_at=NOW)
+    assert len(await repository.recent_turns("s1", 10)) == 1

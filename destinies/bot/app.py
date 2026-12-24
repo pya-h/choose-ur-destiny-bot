@@ -7,7 +7,11 @@ import logging
 from aiogram import Bot, Dispatcher
 
 from destinies.bot.digest import SEND_SPACING_SECONDS, WeeklyDigestScheduler
-from destinies.bot.middlewares import ErrorBoundaryMiddleware, UserMiddleware
+from destinies.bot.middlewares import (
+    ErrorBoundaryMiddleware,
+    UpdateDedupeMiddleware,
+    UserMiddleware,
+)
 from destinies.bot.routers import (
     buttons,
     daily,
@@ -114,6 +118,7 @@ def build_dispatcher(
     bot_username: str = "",
 ) -> Dispatcher:
     dispatcher = Dispatcher()
+    dispatcher.update.middleware(UpdateDedupeMiddleware(repository))
     dispatcher.update.middleware(ErrorBoundaryMiddleware())
     dispatcher.update.middleware(UserMiddleware(repository, sessions or SessionRegistry()))
     dispatcher["repository"] = repository

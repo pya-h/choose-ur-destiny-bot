@@ -92,6 +92,7 @@
   "story_ended": "L'histoire est finie. Recommence quand tu veux.",
   "error_footer": "Une erreur est survenue ; ta dernière action n'a pas été sauvegardée. L'histoire est toujours là.",
   "turn_timeout": "Ce tour a pris trop de temps et a été arrêté avant d’être enregistré. L’histoire est toujours là ; réessayez.",
+  "story_conflict": "L'histoire a changé pendant l'écriture de ce tour ; il n'a donc pas été enregistré. Réessayez.",
   "refusal_footer": "Le modèle a refusé cette scène. Essayez une autre action ou reformulez-la.",
   "cmd_stop": "Arrêter l'histoire en cours",
   "cmd_cancel": "Annuler la configuration en cours",

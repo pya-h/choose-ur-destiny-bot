@@ -7,6 +7,7 @@ import sqlite3
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from typing import NoReturn
 
 import aiosqlite
 
@@ -76,12 +77,16 @@ _STORY_UPDATE_COLUMNS = (
 _STORY_UPDATE_SQL = (
     "UPDATE stories SET "
     + ", ".join(f"{column} = :{column}" for column in _STORY_UPDATE_COLUMNS)
-    + " WHERE id = :id AND user_id = :user_id"
+    + " WHERE id = :id AND user_id = :user_id AND updated_at = :expected_updated_at"
 )
 
 
 class StoryNotFoundError(Exception):
     pass
+
+
+class StoryConflictError(Exception):
+    """The story was changed by another writer since the caller read it."""
 
 
 _FTS_TOKEN = re.compile(r"\w+", re.UNICODE)
@@ -232,6 +237,18 @@ class Repository:
         deleted = await self._db.execute("DELETE FROM users WHERE user_id = ?", (user_id,))
         return deleted > 0
 
+    async def claim_update(self, update_id: int, *, now: datetime) -> bool:
+        """Return True once per Telegram update_id; duplicates are ignored."""
+        inserted = await self._db.execute(
+            "INSERT OR IGNORE INTO processed_updates (update_id, processed_at) VALUES (?, ?)",
+            (update_id, to_iso(now)),
+        )
+        return inserted > 0
+
+    async def release_update(self, update_id: int) -> None:
+        """Let an interrupted update be retried instead of losing it."""
+        await self._db.execute("DELETE FROM processed_updates WHERE update_id = ?", (update_id,))
+
     async def create_story(self, story: Story) -> None:
         await self._db.execute(
             f"INSERT INTO stories ({_STORY_COLUMNS}) VALUES ({_STORY_VALUES})",
@@ -239,9 +256,18 @@ class Repository:
         )
 
     async def commit_story(
-        self, story: Story, turns: Sequence[PendingTurn], *, create: bool
+        self,
+        story: Story,
+        turns: Sequence[PendingTurn],
+        *,
+        create: bool,
+        expected_updated_at: datetime | None = None,
     ) -> tuple[int, ...]:
-        """Persist a story state and its new turns in one transaction."""
+        """Persist a story state and its new turns in one transaction.
+
+        Updates use optimistic concurrency: ``expected_updated_at`` must match the
+        snapshot the turn was derived from, otherwise ``StoryConflictError`` is raised.
+        """
         async with self._db.transaction() as connection:
             if create:
                 await connection.execute(
@@ -249,13 +275,15 @@ class Repository:
                     _story_parameters(story),
                 )
             else:
+                if expected_updated_at is None:
+                    raise ValueError("expected_updated_at is required when updating a story")
                 update_cursor = await connection.execute(
-                    _STORY_UPDATE_SQL, _story_parameters(story)
+                    _STORY_UPDATE_SQL, _story_update_parameters(story, expected_updated_at)
                 )
                 updated = update_cursor.rowcount
                 await update_cursor.close()
                 if updated != 1:
-                    raise StoryNotFoundError(f"story {story.id} not found for user {story.user_id}")
+                    await _raise_story_update_error(connection, story)
             next_seq = await _next_sequence(connection, story.id)
             identifiers: list[int] = []
             for offset, turn in enumerate(turns):
@@ -276,14 +304,18 @@ class Repository:
                 identifiers.append(identifier or 0)
             return tuple(identifiers)
 
-    async def undo_from(self, story: Story, first_seq: int) -> int:
+    async def undo_from(
+        self, story: Story, first_seq: int, *, expected_updated_at: datetime
+    ) -> int:
         """Delete turns from a sequence and restore the story state atomically."""
         async with self._db.transaction() as connection:
-            update_cursor = await connection.execute(_STORY_UPDATE_SQL, _story_parameters(story))
+            update_cursor = await connection.execute(
+                _STORY_UPDATE_SQL, _story_update_parameters(story, expected_updated_at)
+            )
             updated = update_cursor.rowcount
             await update_cursor.close()
             if updated != 1:
-                raise StoryNotFoundError(f"story {story.id} not found for user {story.user_id}")
+                await _raise_story_update_error(connection, story)
             cursor = await connection.execute(
                 "DELETE FROM turns WHERE story_id = ? AND seq >= ?", (story.id, first_seq)
             )
@@ -615,6 +647,23 @@ class Repository:
             )
             for row in rows_
         )
+
+
+def _story_update_parameters(story: Story, expected_updated_at: datetime) -> dict[str, object]:
+    parameters = _story_parameters(story)
+    parameters["expected_updated_at"] = to_iso(expected_updated_at)
+    return parameters
+
+
+async def _raise_story_update_error(connection: aiosqlite.Connection, story: Story) -> NoReturn:
+    cursor = await connection.execute(
+        "SELECT 1 FROM stories WHERE id = ? AND user_id = ?", (story.id, story.user_id)
+    )
+    row = await cursor.fetchone()
+    await cursor.close()
+    if row is None:
+        raise StoryNotFoundError(f"story {story.id} not found for user {story.user_id}")
+    raise StoryConflictError(f"story {story.id} changed since it was read")
 
 
 def _story_parameters(story: Story) -> dict[str, object]:

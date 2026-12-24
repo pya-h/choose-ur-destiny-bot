@@ -179,6 +179,15 @@ _SCHEMA_V11: tuple[str, ...] = (
 
 _SCHEMA_V12: tuple[str, ...] = ("ALTER TABLE users ADD COLUMN digest_last_sent_at TEXT",)
 
+_SCHEMA_V13: tuple[str, ...] = (
+    """
+    CREATE TABLE processed_updates (
+      update_id    INTEGER PRIMARY KEY,
+      processed_at TEXT NOT NULL
+    )
+    """,
+)
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(version=1, statements=_SCHEMA_V1),
     Migration(version=2, statements=_SCHEMA_V2),
@@ -192,6 +201,7 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(version=10, statements=_SCHEMA_V10),
     Migration(version=11, statements=_SCHEMA_V11),
     Migration(version=12, statements=_SCHEMA_V12),
+    Migration(version=13, statements=_SCHEMA_V13),
 )
 
 

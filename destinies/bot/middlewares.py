@@ -8,7 +8,13 @@ from typing import Any
 
 from aiogram import BaseMiddleware
 from aiogram.enums import ChatType
-from aiogram.types import CallbackQuery, Message, MessageGenerationStopped, TelegramObject
+from aiogram.types import (
+    CallbackQuery,
+    Message,
+    MessageGenerationStopped,
+    TelegramObject,
+    Update,
+)
 from aiogram.types import User as TelegramUser
 
 from destinies.bot.i18n import translator_for
@@ -20,6 +26,29 @@ from destinies.timeutil import utc_now
 logger = logging.getLogger(__name__)
 
 type Handler = Callable[[TelegramObject, dict[str, Any]], Awaitable[Any]]
+
+
+class UpdateDedupeMiddleware(BaseMiddleware):
+    """Claim each Telegram update_id once so at-least-once delivery stays idempotent."""
+
+    def __init__(self, repository: Repository) -> None:
+        self._repository = repository
+
+    async def __call__(self, handler: Handler, event: TelegramObject, data: dict[str, Any]) -> Any:
+        if isinstance(event, Update):
+            claimed = await self._repository.claim_update(event.update_id, now=utc_now())
+            if not claimed:
+                logger.info(
+                    "duplicate update ignored",
+                    extra={"event": "update_duplicate", "update_id": event.update_id},
+                )
+                return None
+            try:
+                return await handler(event, data)
+            except BaseException:
+                await self._repository.release_update(event.update_id)
+                raise
+        return await handler(event, data)
 
 
 class UserMiddleware(BaseMiddleware):

@@ -92,6 +92,7 @@
   "story_ended": "Die Geschichte ist vorbei. Starte jederzeit eine neue.",
   "error_footer": "Etwas ist schiefgelaufen; deine letzte Handlung wurde nicht gespeichert. Die Geschichte ist noch da.",
   "turn_timeout": "Dieser Zug hat zu lange gedauert und wurde vor dem Speichern beendet. Die Geschichte ist noch da; versuch es noch einmal.",
+  "story_conflict": "Die Geschichte hat sich während dieses Zuges geändert und wurde daher nicht gespeichert. Bitte versuche es noch einmal.",
   "refusal_footer": "Das Modell hat diese Szene abgelehnt. Versuche eine andere Aktion oder formuliere sie um.",
   "cmd_stop": "Aktuelle Geschichte stoppen",
   "cmd_cancel": "Aktuelle Einrichtung abbrechen",

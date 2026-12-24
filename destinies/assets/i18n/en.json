@@ -92,6 +92,7 @@
   "story_ended": "The story is over. Start a new one any time.",
   "error_footer": "Something went wrong; your last action was not saved. The story is still here.",
   "turn_timeout": "This turn took too long and was stopped before saving. The story is still here; try again.",
+  "story_conflict": "The story changed while this turn was being written, so it was not saved. Please try again.",
   "refusal_footer": "The model declined this scene. Try a different action or rephrase it.",
   "cmd_stop": "Stop the current story",
   "cmd_cancel": "Cancel the current setup",

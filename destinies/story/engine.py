@@ -305,6 +305,7 @@ class StoryEngine:
                 ),
             ),
             create=False,
+            expected_updated_at=story.updated_at,
         )
         if status.is_finished:
             await store_seed(self._repository, SeedSetup.from_story(state), created_at=now)
@@ -349,7 +350,7 @@ class StoryEngine:
             updated_at=self._clock(),
             ended_at=None,
         )
-        await self._repository.undo_from(state, first_seq)
+        await self._repository.undo_from(state, first_seq, expected_updated_at=story.updated_at)
         return state
 
     async def retry_action_text(self, story: Story) -> str:
@@ -385,7 +386,9 @@ class StoryEngine:
     async def end_story(self, story: Story) -> Story:
         now = self._clock()
         state = replace(story, status=StoryStatus.ABANDONED, updated_at=now, ended_at=now)
-        await self._repository.commit_story(state, (), create=False)
+        await self._repository.commit_story(
+            state, (), create=False, expected_updated_at=story.updated_at
+        )
         await store_seed(self._repository, SeedSetup.from_story(state), created_at=state.updated_at)
         return state
 

@@ -28,7 +28,11 @@ async def test_build_dispatcher_registers_routers_and_middleware(repository: Rep
         type(m).__name__
         for m in dispatcher.update.middleware._middlewares  # pyright: ignore[reportPrivateUsage]
     }
-    assert {"UserMiddleware", "ErrorBoundaryMiddleware"} <= middleware_names
+    assert {
+        "UpdateDedupeMiddleware",
+        "UserMiddleware",
+        "ErrorBoundaryMiddleware",
+    } <= middleware_names
     assert dispatcher["engine"] is not None
     names = [router.name for router in dispatcher.sub_routers]
     # a pressed keyboard label must never reach the wizard or become a story action

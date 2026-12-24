@@ -92,6 +92,7 @@
   "story_ended": "La historia terminó. Empieza otra cuando quieras.",
   "error_footer": "Algo salió mal; tu última acción no se guardó. La historia sigue aquí.",
   "turn_timeout": "Este turno tardó demasiado y se detuvo antes de guardarse. La historia sigue aquí; inténtalo de nuevo.",
+  "story_conflict": "La historia cambió mientras se escribía este turno, así que no se guardó. Inténtalo de nuevo.",
   "refusal_footer": "El modelo rechazó esta escena. Prueba otra acción o reformúlala.",
   "cmd_stop": "Detener la historia actual",
   "cmd_cancel": "Cancelar la configuración actual",

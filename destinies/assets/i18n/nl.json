@@ -92,6 +92,7 @@
   "story_ended": "Het verhaal is voorbij. Begin wanneer je wilt opnieuw.",
   "error_footer": "Er ging iets mis; je laatste actie is niet opgeslagen. Het verhaal is er nog.",
   "turn_timeout": "Deze beurt duurde te lang en is gestopt voordat hij werd opgeslagen. Het verhaal is er nog; probeer het opnieuw.",
+  "story_conflict": "Het verhaal veranderde terwijl deze beurt werd geschreven, dus hij is niet opgeslagen. Probeer het opnieuw.",
   "refusal_footer": "Het model weigerde deze scène. Probeer een andere actie of herformuleer het.",
   "cmd_stop": "Stop het huidige verhaal",
   "cmd_cancel": "Huidige setup annuleren",

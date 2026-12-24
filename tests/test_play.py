@@ -24,7 +24,7 @@ from destinies.bot.session import (
 )
 from destinies.bot.streaming import render_chunks
 from destinies.config import ProviderSpec
-from destinies.db.repository import Repository
+from destinies.db.repository import Repository, StoryConflictError
 from destinies.llm.errors import ProviderStreamError
 from destinies.llm.health import HealthRegistry
 from destinies.llm.parser import DestinyMeta, MetaStatus
@@ -37,7 +37,12 @@ from destinies.llm.types import (
     StreamStatusKind,
     TextDelta,
 )
-from destinies.story.engine import EngineConfig, StoryEngine, TurnResult
+from destinies.story.engine import (
+    EngineConfig,
+    RetryUnavailableError,
+    StoryEngine,
+    TurnResult,
+)
 from destinies.story.models import (
     POV,
     Difficulty,
@@ -48,6 +53,7 @@ from destinies.story.models import (
     StoryStatus,
     StreamMode,
     Tone,
+    TurnKind,
     User,
     UserPreferences,
 )
@@ -1318,7 +1324,8 @@ async def test_retry_marks_group_chats_as_not_private(
 
     captured: dict[str, object] = {}
 
-    async def fake_deliver(message: Message, run: object, **kwargs: object) -> None:
+    async def fake_deliver(message: Message, run: object = None, **kwargs: object) -> None:
+        _ = message, run
         captured.update(kwargs)
 
     monkeypatch.setattr(play, "_deliver", fake_deliver)
@@ -1335,3 +1342,253 @@ async def test_retry_marks_group_chats_as_not_private(
             cast("Bot", object()),
         )
         assert captured["is_private"] is expected
+
+
+async def test_deliver_maps_story_conflict_to_retry_footer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    transport = FakeTransport()
+    _patch_transport(monkeypatch, transport)
+    message, _sent = make_message()
+
+    async def run(sink: object) -> TurnResult:
+        await sink(TextDelta("Partial scene."))  # type: ignore[operator]
+        raise StoryConflictError("changed")
+
+    result = await play._deliver(  # pyright: ignore[reportPrivateUsage]
+        message,
+        run,  # type: ignore[arg-type]
+        translator=TR,
+        session=PlaySession(),
+        bot=cast("Bot", object()),
+        user_id=1,
+        stream_mode=StreamMode.EDIT,
+    )
+
+    assert result is None
+    rendered = render_chunks("Partial scene.\n\n" + TR.t("story_conflict"))
+    assert transport.edits[-1] == rendered[-1]
+
+
+async def test_undo_conflict_answers_with_retry_message(repository: Repository) -> None:
+    await repository.upsert_user(1, "p", "P", NOW)
+    await repository.create_story(_story())
+    target, sent = make_message()
+    callback, _answered = make_callback(encode("turn", "undo"), message=target)
+
+    class ConflictingEngine:
+        async def undo(self, story: Story) -> Story:
+            _ = story
+            raise StoryConflictError("changed")
+
+    await play.on_undo(
+        callback,
+        TR,
+        _user(),
+        repository,
+        cast("StoryEngine", ConflictingEngine()),
+        PlaySession(),
+    )
+
+    assert [item["text"] for item in sent] == [TR.t("story_conflict")]
+
+
+async def test_two_simultaneous_actions_generate_once_and_keep_turns_consistent(
+    repository: Repository, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await repository.upsert_user(1, "p", "P", NOW)
+    await repository.create_story(_story())
+    transport = FakeTransport()
+    _patch_transport(monkeypatch, transport)
+    started = asyncio.Event()
+    release = asyncio.Event()
+    meta = json.dumps(
+        {
+            "status": "ongoing",
+            "synopsis": "Mara opens the door.",
+            "facts": [],
+            "chapter": None,
+            "title": None,
+            "reason": None,
+        }
+    )
+
+    class GatedRouter:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def stream(
+            self, request: ChatRequest, preferred: ProviderModel | None = None
+        ) -> AsyncGenerator[StreamEvent, None]:
+            _ = request, preferred
+            self.calls += 1
+            started.set()
+            await release.wait()
+            yield TextDelta(f"The door opens.\n[[DESTINY_META]]\n{meta}\n[[/DESTINY_META]]")
+
+    router = GatedRouter()
+    engine = StoryEngine(
+        repository,
+        cast("LlmRouter", router),
+        EngineConfig(context_tokens=1_000),
+    )
+    session = PlaySession()
+    first_message, _first_sent = make_message("I open the door.")
+    second_message, second_sent = make_message("I run away.")
+    user = _user()
+
+    first_task = asyncio.create_task(
+        play.on_action(
+            first_message,
+            TR,
+            user,
+            repository,
+            session,
+            engine,
+            cast("Bot", object()),
+        )
+    )
+    await asyncio.wait_for(started.wait(), timeout=1.0)
+    await play.on_action(
+        second_message,
+        TR,
+        user,
+        repository,
+        session,
+        engine,
+        cast("Bot", object()),
+    )
+
+    assert [item["text"] for item in second_sent] == [TR.t("still_writing")]
+    assert not first_task.done()
+    release.set()
+    await asyncio.wait_for(first_task, timeout=1.0)
+
+    assert router.calls == 1
+    assert not session.lock.locked()
+    turns = await repository.recent_turns("s1", 10)
+    assert [turn.kind for turn in turns] == [TurnKind.ACTION, TurnKind.NARRATOR]
+    assert turns[0].text == "I open the door."
+    stored = await repository.get_story(1, "s1")
+    assert stored is not None
+    assert stored.turn_count == 2
+    assert stored.synopsis == "Mara opens the door."
+
+
+async def test_retry_reads_and_validates_the_story_under_the_lock(
+    repository: Repository,
+) -> None:
+    await repository.upsert_user(1, "p", "P", NOW)
+    await repository.create_story(_story())
+    session = PlaySession()
+    message, sent = make_message()
+    callback, _answered = make_callback(encode("turn", "retry"), message=message)
+    lock_states: list[bool] = []
+
+    class RetryEngine:
+        async def retry_action_text(self, story: Story) -> str:
+            _ = story
+            lock_states.append(session.lock.locked())
+            raise RetryUnavailableError("no action")
+
+    await play.on_retry(
+        callback,
+        TR,
+        _user(),
+        repository,
+        cast("StoryEngine", RetryEngine()),
+        session,
+        cast("Bot", object()),
+    )
+
+    assert lock_states == [True]
+    assert [item["text"] for item in sent] == [TR.t("retry_unavailable")]
+    assert not session.lock.locked()
+
+
+async def test_surprise_rejects_a_story_changed_before_the_action_lock(
+    repository: Repository, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    transport = FakeTransport()
+    _patch_transport(monkeypatch, transport)
+    await repository.upsert_user(1, "p", "P", NOW)
+    original = _story()
+    await repository.create_story(original)
+    session = PlaySession()
+    message, sent = make_message()
+    callback, _answered = make_callback(encode("turn", "surprise"), message=message, user_id=1)
+    advanced = replace(original, updated_at=datetime(2026, 1, 2, tzinfo=UTC))
+    real_get_active = repository.get_active_story
+    reads = 0
+
+    async def racing_get_active(user_id: int) -> Story | None:
+        nonlocal reads
+        reads += 1
+        if reads == 1:
+            return await real_get_active(user_id)
+        return advanced
+
+    monkeypatch.setattr(repository, "get_active_story", racing_get_active)
+
+    class SuggestingEngine:
+        async def suggest(
+            self, story: Story, *, preferred: ProviderModel | None = None
+        ) -> tuple[str, ...]:
+            _ = story, preferred
+            return ("A bold move.",)
+
+        async def take_action(self, *args: object, **kwargs: object) -> TurnResult:
+            _ = args, kwargs
+            raise AssertionError("stale surprise action must not run")
+
+    await play.on_surprise(
+        callback,
+        TR,
+        _user(),
+        repository,
+        session,
+        cast("StoryEngine", SuggestingEngine()),
+        cast("Bot", object()),
+    )
+
+    assert reads == 2
+    assert [item["text"] for item in sent] == [TR.t("ns_stale")]
+    assert not session.lock.locked()
+
+
+async def test_end_confirm_reads_and_ends_the_story_under_the_lock(
+    repository: Repository, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await repository.upsert_user(1, "p", "P", NOW)
+    await repository.create_story(_story())
+    session = PlaySession()
+    message, _sent = make_message()
+    callback, _answered = make_callback(encode("turn", "end_confirm"), message=message, user_id=1)
+    lock_states: list[bool] = []
+
+    class EndEngine:
+        async def end_story(self, story: Story) -> Story:
+            lock_states.append(session.lock.locked())
+            return replace(story, status=StoryStatus.ABANDONED)
+
+    async def fake_card(*args: object, **kwargs: object) -> None:
+        _ = args, kwargs
+
+    async def fake_achievements(*args: object, **kwargs: object) -> None:
+        _ = args, kwargs
+
+    monkeypatch.setattr(play, "send_ending_card", fake_card)
+    monkeypatch.setattr(play, "notify_story_achievements", fake_achievements)
+    await play.on_end_confirm(
+        callback,
+        TR,
+        _user(),
+        repository,
+        cast("StoryEngine", EndEngine()),
+        session,
+        cast("Bot", object()),
+        bot_username="destinies_bot",
+    )
+
+    assert lock_states == [True]
+    assert not session.lock.locked()

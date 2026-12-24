@@ -27,7 +27,7 @@ from destinies.bot.reply_keyboards import enter_mode
 from destinies.bot.routers.endings import send_ending_card
 from destinies.bot.session import DEFAULT_PLAY_CONFIG, ChatMode, PlayConfig, PlaySession
 from destinies.bot.streaming import AiogramTransport, StreamConfig, StreamingMessage, StreamRuntime
-from destinies.db.repository import Repository
+from destinies.db.repository import Repository, StoryConflictError
 from destinies.llm.errors import DAILY_BUDGET_EXCEEDED_MESSAGE, REFUSAL_MESSAGE, LlmError
 from destinies.llm.parser import MetaStatus
 from destinies.llm.types import StreamEvent, StreamStatus, StreamStatusKind, TextDelta
@@ -50,6 +50,10 @@ from destinies.timing import Stopwatch
 logger = logging.getLogger(__name__)
 
 router = Router(name="play")
+
+type TurnRunner = Callable[[EventSink], Awaitable[TurnResult]]
+type TurnPrepare = Callable[[], Awaitable[TurnRunner | str]]
+type StoryValidator = Callable[[Story | None], str | None]
 
 _SUGGESTION_LABEL_LENGTH = 60
 
@@ -144,6 +148,18 @@ async def run_opening(
     )
 
 
+def _action_runner(
+    engine: StoryEngine,
+    story: Story,
+    action: str,
+    preferred: ProviderModel | None,
+) -> TurnRunner:
+    async def run(sink: EventSink) -> TurnResult:
+        return await engine.take_action(story, action, on_event=sink, preferred=preferred)
+
+    return run
+
+
 async def run_action(
     *,
     message: Message,
@@ -158,21 +174,25 @@ async def run_action(
     preferred: ProviderModel | None = None,
     stream_mode: StreamMode = StreamMode.LIVE,
     bot_username: str = "",
+    validate_story: StoryValidator | None = None,
+    cooldown_seconds: float | None = None,
 ) -> TurnResult | None:
-    story = await story_repository.get_active_story(user_id)
-    if story is None:
-        await message.answer(translator.t("no_active_story"))
-        return None
-    if story.status.is_finished:
-        await message.answer(translator.t("story_finished"))
-        return None
-
-    async def run(sink: EventSink) -> TurnResult:
-        return await story_engine.take_action(story, action, on_event=sink, preferred=preferred)
+    async def prepare() -> TurnRunner | str:
+        # validation and the story snapshot both happen after the session lock is held
+        story = await story_repository.get_active_story(user_id)
+        if validate_story is not None:
+            rejected = validate_story(story)
+            if rejected is not None:
+                return rejected
+        if story is None:
+            return "no_active_story"
+        if story.status.is_finished:
+            return "story_finished"
+        return _action_runner(story_engine, story, action, preferred)
 
     return await _deliver(
         message,
-        run,
+        prepare=prepare,
         translator=translator,
         session=session,
         bot=bot,
@@ -182,13 +202,15 @@ async def run_action(
         is_private=message.chat.type == ChatType.PRIVATE,
         bot_username=bot_username,
         repository=story_repository,
+        cooldown_seconds=cooldown_seconds,
     )
 
 
 async def _deliver(
     message: Message,
-    run: Callable[[EventSink], Awaitable[TurnResult]],
+    run: TurnRunner | None = None,
     *,
+    prepare: TurnPrepare | None = None,
     translator: Translator,
     session: PlaySession,
     bot: Bot,
@@ -198,12 +220,34 @@ async def _deliver(
     is_private: bool = True,
     bot_username: str = "",
     repository: Repository | None = None,
+    cooldown_seconds: float | None = None,
 ) -> TurnResult | None:
     if session.lock.locked():
         await message.answer(translator.t("still_writing"))
         return None
+    if run is None and prepare is None:
+        raise ValueError("either run or prepare is required")
 
     async with session.exclusive():
+        if cooldown_seconds is not None:
+            now = time.monotonic()
+            if (
+                cooldown_seconds
+                and session.last_action_at
+                and now - session.last_action_at < cooldown_seconds
+            ):
+                await message.answer(translator.t("slow_down"))
+                return None
+            session.last_action_at = now
+        if prepare is not None:
+            prepared = await prepare()
+            if isinstance(prepared, str):
+                await message.answer(translator.t(prepared))
+                return None
+            runner = prepared
+        else:
+            assert run is not None
+            runner = run
 
         def update_active_draft_id(draft_id: int | None) -> None:
             session.active_draft_id = draft_id
@@ -257,7 +301,7 @@ async def _deliver(
             run_watch = Stopwatch()
             try:
                 async with asyncio.timeout(config.turn_timeout_seconds):
-                    result = await run(sink)
+                    result = await runner(sink)
             except TimeoutError:
                 outcome = "timeout"
                 logger.warning(
@@ -319,6 +363,13 @@ async def _deliver(
             outcome = "cancelled"
             footer = translator.t("stopped_footer")
             raise
+        except StoryConflictError:
+            outcome = "error"
+            logger.warning(
+                "story changed before commit",
+                extra={"event": "story_conflict", "user_id": user_id},
+            )
+            footer = translator.t("story_conflict")
         except Exception:
             outcome = "error"
             logger.exception(
@@ -431,16 +482,6 @@ async def on_action(
         return
 
     user_id = user.user_id
-    if session.lock.locked():
-        await message.answer(translator.t("still_writing"))
-        return
-    now = time.monotonic()
-    cooldown = play_config.cooldown_seconds
-    if cooldown and session.last_action_at and now - session.last_action_at < cooldown:
-        await message.answer(translator.t("slow_down"))
-        return
-    session.last_action_at = now
-
     result = await run_action(
         message=message,
         story_engine=engine,
@@ -454,6 +495,7 @@ async def on_action(
         preferred=user.preferences.preferred,
         stream_mode=user.preferences.stream_mode,
         bot_username=bot_username,
+        cooldown_seconds=play_config.cooldown_seconds,
     )
     if result is not None and result.persisted:
         await notify_story_achievements(message, translator, repository, user_id, result.story)
@@ -533,6 +575,13 @@ async def on_undo(
         except UndoUnavailableError:
             await target.answer(translator.t("undo_unavailable"))
             return
+        except StoryConflictError:
+            logger.warning(
+                "story changed before undo",
+                extra={"event": "story_conflict", "user_id": user.user_id},
+            )
+            await target.answer(translator.t("story_conflict"))
+            return
         await target.answer(translator.t("undo_done"))
 
 
@@ -552,25 +601,24 @@ async def on_retry(
     target = _message_of(callback)
     if target is None:
         return
-    if session.lock.locked():
-        await target.answer(translator.t("still_writing"))
-        return
-    story = await repository.get_active_story(user.user_id)
-    if story is None:
-        await target.answer(translator.t("no_active_story"))
-        return
-    try:
-        await engine.retry_action_text(story)
-    except RetryUnavailableError:
-        await target.answer(translator.t("retry_unavailable"))
-        return
 
-    async def run(sink: EventSink) -> TurnResult:
-        return await engine.retry(story, on_event=sink, preferred=user.preferences.preferred)
+    async def prepare() -> TurnRunner | str:
+        story = await repository.get_active_story(user.user_id)
+        if story is None:
+            return "no_active_story"
+        try:
+            await engine.retry_action_text(story)
+        except RetryUnavailableError:
+            return "retry_unavailable"
+
+        async def run(sink: EventSink) -> TurnResult:
+            return await engine.retry(story, on_event=sink, preferred=user.preferences.preferred)
+
+        return run
 
     result = await _deliver(
         target,
-        run,
+        prepare=prepare,
         translator=translator,
         session=session,
         bot=bot,
@@ -644,26 +692,28 @@ async def on_suggest_pick(
         await target.answer(translator.t("ns_stale"))
         return
     story_id, index = parsed.parts[0], int(parsed.parts[1])
-    active = await repository.get_active_story(user.user_id)
-    suggestions = session.suggestions if session.suggestions_story_id == story_id else ()
-    if active is None or active.id != story_id or not index < len(suggestions):
-        await target.answer(translator.t("ns_stale"))
-        return
-    action = suggestions[index]
-    session.suggestions_story_id, session.suggestions = None, ()
-    result = await run_action(
-        message=target,
-        story_engine=engine,
+
+    async def prepare() -> TurnRunner | str:
+        active = await repository.get_active_story(user.user_id)
+        suggestions = session.suggestions if session.suggestions_story_id == story_id else ()
+        if active is None or active.id != story_id or not index < len(suggestions):
+            return "ns_stale"
+        action = suggestions[index]
+        session.suggestions_story_id, session.suggestions = None, ()
+        return _action_runner(engine, active, action, user.preferences.preferred)
+
+    result = await _deliver(
+        target,
+        prepare=prepare,
         translator=translator,
         session=session,
         bot=bot,
         user_id=user.user_id,
-        action=action,
-        story_repository=repository,
         config=play_config,
-        preferred=user.preferences.preferred,
         stream_mode=user.preferences.stream_mode,
+        is_private=target.chat.type == ChatType.PRIVATE,
         bot_username=bot_username,
+        repository=repository,
     )
     if result is not None and result.persisted:
         await notify_story_achievements(target, translator, repository, user.user_id, result.story)
@@ -695,10 +745,12 @@ async def on_surprise(
     if not suggestions:
         await target.answer(translator.t("error_generic"))
         return
-    active = await repository.get_active_story(user.user_id)
-    if active is None or active.id != story.id or active.updated_at != story.updated_at:
-        await target.answer(translator.t("ns_stale"))
-        return
+
+    def validate_active(current: Story | None) -> str | None:
+        if current is None or current.id != story.id or current.updated_at != story.updated_at:
+            return "ns_stale"
+        return None
+
     result = await run_action(
         message=target,
         story_engine=engine,
@@ -712,6 +764,7 @@ async def on_surprise(
         preferred=user.preferences.preferred,
         stream_mode=user.preferences.stream_mode,
         bot_username=bot_username,
+        validate_story=validate_active,
     )
     if result is not None and result.persisted:
         await notify_story_achievements(target, translator, repository, user.user_id, result.story)
@@ -774,28 +827,38 @@ async def on_end_confirm(
     target = _message_of(callback)
 
     await _cancel_generation(session)
-    story = await repository.get_active_story(user.user_id)
-    if story is None:
+    async with session.exclusive():
+        story = await repository.get_active_story(user.user_id)
+        if story is None:
+            if target is not None:
+                await target.answer(translator.t("no_active_story"))
+            return
+        if story.status.is_finished:
+            if target is not None:
+                await target.answer(translator.t("story_finished"))
+            return
+        try:
+            ended = await engine.end_story(story)
+        except StoryConflictError:
+            logger.warning(
+                "story changed before ending",
+                extra={"event": "story_conflict", "user_id": user.user_id},
+            )
+            if target is not None:
+                await target.answer(translator.t("story_conflict"))
+            return
         if target is not None:
-            await target.answer(translator.t("no_active_story"))
-        return
-    if story.status.is_finished:
-        if target is not None:
-            await target.answer(translator.t("story_finished"))
-        return
-    ended = await engine.end_story(story)
-    if target is not None:
-        seed_link = seed_link_for_story(bot_username, ended)
-        await send_ending_card(
-            target,
-            bot,
-            translator,
-            ended,
-            repository=repository,
-            seed_link=seed_link,
-        )
-        await enter_mode(target, translator, session, ChatMode.FINISHED)
-        await notify_story_achievements(target, translator, repository, user.user_id, ended)
+            seed_link = seed_link_for_story(bot_username, ended)
+            await send_ending_card(
+                target,
+                bot,
+                translator,
+                ended,
+                repository=repository,
+                seed_link=seed_link,
+            )
+            await enter_mode(target, translator, session, ChatMode.FINISHED)
+            await notify_story_achievements(target, translator, repository, user.user_id, ended)
 
 
 @router.callback_query(F.data == encode("cancel"))

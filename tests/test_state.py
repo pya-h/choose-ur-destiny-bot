@@ -5,6 +5,7 @@ from destinies.story.state import (
     compact_state_line,
     empty_state,
     has_state,
+    inventory_capacity,
     merge_state,
     state_from_json,
     state_to_json,
@@ -74,3 +75,25 @@ def test_compact_line_matches_the_status_format() -> None:
     )
 
     assert compact_state_line(state) == ("❤️ 72 · 📍 Old Harbour · 🎒 brass key, lantern · 👥 Mara")
+
+
+def test_inventory_capacity_and_abilities_are_bounded() -> None:
+    from destinies.story.models import Difficulty
+
+    assert inventory_capacity(Difficulty.GENTLE) == 10
+    assert inventory_capacity(Difficulty.BALANCED) == 8
+    assert inventory_capacity(Difficulty.BRUTAL) == 5
+    assert HeroState(abilities=["echo sense", "keen hearing", "third", "third"]).abilities == [
+        "echo sense",
+        "keen hearing",
+    ]
+
+
+def test_map_state_is_bounded_and_round_trips() -> None:
+    raw_map = "\n".join(["x" * 50 for _ in range(15)])
+    state = HeroState(map=raw_map)
+
+    assert state.map is not None
+    assert len(state.map.splitlines()) == 12
+    assert all(len(line) == 32 for line in state.map.splitlines())
+    assert state_from_json(state_to_json(state)) == state

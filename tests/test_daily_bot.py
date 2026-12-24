@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 from unittest.mock import AsyncMock, patch
@@ -92,7 +93,16 @@ def _answer_document(message: Any, sent: list[dict[str, Any]]) -> None:
 async def test_cmd_daily_starts_date_seeded_challenge(repository: Repository) -> None:
     await repository.upsert_user(1, "p", "P", NOW)
     message, _sent = make_message()
-    user = _user()
+    user = replace(
+        _user(),
+        preferences=replace(
+            UserPreferences(language=Language.EN),
+            survival=True,
+            inventory=True,
+            abilities=True,
+            map=True,
+        ),
+    )
     translator = TR
 
     result_story = _story("d1")
@@ -130,6 +140,12 @@ async def test_cmd_daily_starts_date_seeded_challenge(repository: Repository) ->
     assert setup.seed == challenge.premise
     assert setup.user_id == 1
     assert setup.title == f"{TR.t('daily_title')} · {utc_date()}"
+    assert (setup.survival, setup.inventory, setup.abilities, setup.map) == (
+        True,
+        True,
+        True,
+        True,
+    )
     assert opening_mock.await_args.kwargs["keep_setup_title"] is True
 
     attempt = await repository.get_daily_attempt(1, utc_date())

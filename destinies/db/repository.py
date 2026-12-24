@@ -36,12 +36,13 @@ _STORY_COLUMNS = (
     "id, user_id, title, genre, seed, protagonist, language, pov, tone, difficulty, "
     "section_length, status, synopsis, codex_json, cover_seed, turn_count, word_count, "
     "created_at, updated_at, ended_at, fate_dice, state_json, "
-    "parent_story_id, forked_at_seq"
+    "parent_story_id, forked_at_seq, survival, inventory, abilities, map, map_uses, map_last_turn"
 )
 _TURN_COLUMNS = "id, story_id, seq, kind, text, meta_json, created_at"
 _USER_COLUMNS = (
     "user_id, username, first_name, language, pov, tone, difficulty, section_length, "
-    "preferred_provider, preferred_model, created_at, last_seen_at, onboarded, "
+    "preferred_provider, preferred_model, survival, inventory, abilities, map, "
+    "created_at, last_seen_at, onboarded, "
     "export_format, stream_mode, digest_opt_in, digest_last_sent_at"
 )
 
@@ -49,7 +50,8 @@ _STORY_VALUES = (
     ":id, :user_id, :title, :genre, :seed, :protagonist, :language, :pov, :tone, "
     ":difficulty, :section_length, :status, :synopsis, :codex_json, :cover_seed, "
     ":turn_count, :word_count, :created_at, :updated_at, :ended_at, :fate_dice, :state_json, "
-    ":parent_story_id, :forked_at_seq"
+    ":parent_story_id, :forked_at_seq, :survival, :inventory, :abilities, :map, "
+    ":map_uses, :map_last_turn"
 )
 _STORY_UPDATE_COLUMNS = (
     "title",
@@ -73,6 +75,12 @@ _STORY_UPDATE_COLUMNS = (
     "state_json",
     "parent_story_id",
     "forked_at_seq",
+    "survival",
+    "inventory",
+    "abilities",
+    "map",
+    "map_uses",
+    "map_last_turn",
 )
 _STORY_UPDATE_SQL = (
     "UPDATE stories SET "
@@ -187,6 +195,7 @@ class Repository:
             """
             UPDATE users
             SET language = ?, pov = ?, tone = ?, difficulty = ?, section_length = ?,
+                survival = ?, inventory = ?, abilities = ?, map = ?,
                 preferred_provider = ?, preferred_model = ?, export_format = ?, stream_mode = ?
             WHERE user_id = ?
             """,
@@ -196,6 +205,10 @@ class Repository:
                 preferences.tone.value,
                 preferences.difficulty.value,
                 preferences.section_length.value,
+                int(preferences.survival),
+                int(preferences.inventory),
+                int(preferences.abilities),
+                int(preferences.map),
                 preferences.preferred_provider,
                 preferences.preferred_model,
                 preferences.export_format.value,
@@ -405,6 +418,29 @@ class Repository:
             "DELETE FROM stories WHERE id = ? AND user_id = ?", (story_id, user_id)
         )
         return deleted > 0
+
+    async def delete_finished_stories(self, user_id: int) -> int:
+        # "finished" means any non-active story (ended, game_over, abandoned)
+        deleted = await self._db.execute(
+            "DELETE FROM stories WHERE user_id = ? AND status != ?",
+            (user_id, StoryStatus.ACTIVE.value),
+        )
+        return deleted
+
+    async def update_map_state(
+        self,
+        story_id: str,
+        *,
+        state_json: str,
+        map_uses: int,
+        map_last_turn: int,
+        updated_at: datetime,
+    ) -> None:
+        await self._db.execute(
+            "UPDATE stories SET state_json = ?, map_uses = ?, map_last_turn = ?, updated_at = ? "
+            "WHERE id = ?",
+            (state_json, map_uses, map_last_turn, to_iso(updated_at), story_id),
+        )
 
     async def append_turn(
         self,
@@ -692,6 +728,12 @@ def _story_parameters(story: Story) -> dict[str, object]:
         "state_json": story.state_json,
         "parent_story_id": story.parent_story_id,
         "forked_at_seq": story.forked_at_seq,
+        "survival": int(story.survival),
+        "inventory": int(story.inventory),
+        "abilities": int(story.abilities),
+        "map": int(story.map),
+        "map_uses": story.map_uses,
+        "map_last_turn": story.map_last_turn,
     }
 
 
@@ -757,6 +799,10 @@ def _user_from_row(row: sqlite3.Row) -> User:
         tone=Tone(rows.text(row, "tone")),
         difficulty=Difficulty(rows.text(row, "difficulty")),
         section_length=SectionLength(rows.text(row, "section_length")),
+        survival=rows.integer(row, "survival") != 0,
+        inventory=rows.integer(row, "inventory") != 0,
+        abilities=rows.integer(row, "abilities") != 0,
+        map=rows.integer(row, "map") != 0,
         preferred_provider=rows.optional_text(row, "preferred_provider"),
         preferred_model=rows.optional_text(row, "preferred_model"),
         stream_mode=StreamMode(rows.text(row, "stream_mode")),
@@ -801,6 +847,12 @@ def _story_from_row(row: sqlite3.Row) -> Story:
         state_json=rows.text(row, "state_json"),
         parent_story_id=rows.optional_text(row, "parent_story_id"),
         forked_at_seq=rows.optional_integer(row, "forked_at_seq"),
+        survival=rows.integer(row, "survival") != 0,
+        inventory=rows.integer(row, "inventory") != 0,
+        abilities=rows.integer(row, "abilities") != 0,
+        map=rows.integer(row, "map") != 0,
+        map_uses=rows.integer(row, "map_uses"),
+        map_last_turn=rows.optional_integer(row, "map_last_turn"),
     )
 
 

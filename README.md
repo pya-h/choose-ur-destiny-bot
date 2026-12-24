@@ -7,11 +7,11 @@ actions, one short section at a time.
 
 **Live version:** <https://t.me/choose_ur_destiny_bot>
 
-**Status: v0.2 complete.** Phases 0-14, the v0.2 improvements (streaming modes,
-reply keyboard, free-model catalog, PDF/EPUB layout, random setup and the
-creative features), and the concurrency/rate-limit hardening are implemented
-and covered by offline tests and temp-DB smoke runs. Live Telegram client and
-Docker image smoke checks still need a real bot token and registry access.
+**Status: Phase 18 implemented.** The app includes the v0.2 features,
+concurrency/rate-limit hardening, optional gameplay systems, Flash sections,
+and confirmed story deletion. Offline checks use fake providers and temporary
+databases. Live Telegram client and Docker image smoke checks still need a real
+bot token and registry access.
 
 ## Requirements
 
@@ -23,15 +23,23 @@ Docker image smoke checks still need a real bot token and registry access.
 
 - Free-form actions with off-story actions rejected; one short section at a time.
 - Story setup: pick a genre, optional premise, optional hero name, POV, tone,
-  difficulty and section length, plus an optional fate dice (only for
-  balanced and brutal stories), or tap **Random story** to randomize all of
-  them (with Reroll). Confirmation cards show every choice with one-tap edit
-  buttons, generated story titles, and a shareable seed link
+  difficulty and section length (Flash 40–120, Short 120–220, Balanced
+  220–350, Long 350–500 words), then choose optional gameplay systems. Survival
+  starts at 100 health and zero health ends the story; inventory capacity is
+  10 / 8 / 5 by difficulty; abilities are limited to two; maps are generated
+  on demand (5 / 3 / 2 maps, with a 1 / 2 / 3-turn cooldown by difficulty).
+  Feature choices are remembered.
+  Fate dice are optional for balanced and brutal stories. **Random story**
+  randomizes the narrative setup while preserving the feature toggles, with
+  Reroll. Confirmation cards show every choice with one-tap edit buttons,
+  generated story titles, and a shareable seed link
   (`t.me/<bot>?start=seed_…`) that reopens the same setup.
 - Fate dice: an optional per-story d20 roll for balanced/brutal stories, shown
   under each section and stored with the turn.
-- Hero status line: health, location, inventory and companions from the story
-  meta are merged under each changed section and shown in full in Codex.
+- Hero status line: enabled health, location, inventory, companions and
+  abilities are merged under each changed section and shown in full in Codex.
+  Enabled maps can be requested from the in-story Map button and viewed again
+  during the cooldown.
 - Streaming: **Live** native Telegram drafts by default in private chats, with
   sentence-paced **Edit** fallback (and automatic fallback if drafts are
   unavailable), plus **Off** (final text only). Typing indicator in every mode.
@@ -43,7 +51,7 @@ Docker image smoke checks still need a real bot token and registry access.
   beyond `TURN_TIMEOUT_SECONDS`.
 - State-synced persistent reply keyboard (menu / playing / finished shortcuts);
   in-story inline controls stay on the section: Recap, Undo, Retry, Suggest,
-  Surprise, Codex, End story.
+  Surprise, Codex, End story, with conditional Details and Map buttons.
 - Suggest, Surprise me, Codex (canon facts and hero sheet), Recap ("Previously
   on…"), Undo, Retry last section.
 - Typographic cover image (PNG; embedded in PDF/EPUB exports).
@@ -60,6 +68,9 @@ Docker image smoke checks still need a real bot token and registry access.
   from the results.
 - What-if branch: from a story's view under My stories, pick any section
   and **Branch here** to copy it into a new active story.
+- Story cleanup: delete one story after confirmation, or delete all finished
+  stories from the My Stories list after a separate confirmation. Active stories
+  are kept by the bulk action.
 - Inline share: type `@<bot>` in any chat to share one of your finished stories
   or recent passages with a **Play your own** deep link (enable inline mode for
   the bot in BotFather first).

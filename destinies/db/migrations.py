@@ -188,6 +188,19 @@ _SCHEMA_V13: tuple[str, ...] = (
     """,
 )
 
+_SCHEMA_V14: tuple[str, ...] = (
+    "ALTER TABLE users ADD COLUMN survival INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE users ADD COLUMN inventory INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE users ADD COLUMN abilities INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE users ADD COLUMN map INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE stories ADD COLUMN survival INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE stories ADD COLUMN inventory INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE stories ADD COLUMN abilities INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE stories ADD COLUMN map INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE stories ADD COLUMN map_uses INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE stories ADD COLUMN map_last_turn INTEGER",
+)
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(version=1, statements=_SCHEMA_V1),
     Migration(version=2, statements=_SCHEMA_V2),
@@ -202,6 +215,7 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(version=11, statements=_SCHEMA_V11),
     Migration(version=12, statements=_SCHEMA_V12),
     Migration(version=13, statements=_SCHEMA_V13),
+    Migration(version=14, statements=_SCHEMA_V14),
 )
 
 

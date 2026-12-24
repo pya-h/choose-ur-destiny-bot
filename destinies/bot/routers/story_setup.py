@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import random
+from dataclasses import replace
 
 from aiogram import Bot, F, Router
 from aiogram.filters import Command, StateFilter
@@ -30,6 +31,7 @@ from destinies.story.models import (
     StorySetup,
     Tone,
     User,
+    UserPreferences,
 )
 from destinies.story.seeds import (
     SeedSetup,
@@ -58,7 +60,9 @@ _EDIT_FIELDS = (
     "tone",
     "difficulty",
     "section_length",
+    "features",
 )
+_FEATURE_FIELDS = ("survival", "inventory", "abilities", "map")
 
 
 class NewStory(StatesGroup):
@@ -70,6 +74,7 @@ class NewStory(StatesGroup):
     TONE = State()
     DIFFICULTY = State()
     SECTION_LENGTH = State()
+    FEATURES = State()
     CONFIRM = State()
 
 
@@ -199,6 +204,20 @@ async def _render_difficulty(target: Message, translator: Translator) -> None:
     )
 
 
+async def _render_features(
+    target: Message, translator: Translator, data: dict[str, object]
+) -> None:
+    features = _feature_values(data)
+    keyboard = _feature_keyboard(
+        translator,
+        survival=features["survival"],
+        inventory=features["inventory"],
+        abilities=features["abilities"],
+        map_feature=features["map"],
+    )
+    await target.answer(translator.t("feat_title"), reply_markup=keyboard)
+
+
 async def _render_length(target: Message, translator: Translator) -> None:
     await target.answer(
         translator.t("ns_length_title"),
@@ -267,8 +286,11 @@ def _fate_enabled(data: dict[str, object], difficulty: Difficulty) -> bool:
     return difficulty is Difficulty.BRUTAL
 
 
-def _random_values() -> dict[str, str | bool | None]:
+def _random_values(
+    features: dict[str, bool] | None = None,
+) -> dict[str, str | bool | None]:
     chosen = random_setup(random.SystemRandom())
+    selected_features = features or {field: False for field in _FEATURE_FIELDS}
     return {
         "genre": chosen.genre,
         "premise": chosen.premise,
@@ -278,9 +300,55 @@ def _random_values() -> dict[str, str | bool | None]:
         "difficulty": chosen.difficulty.value,
         "section_length": chosen.section_length.value,
         "fate_dice": chosen.fate_dice,
+        **selected_features,
         "randomized": True,
         "editing": False,
     }
+
+
+def _feature_values(data: dict[str, object]) -> dict[str, bool]:
+    return {field: data.get(field) is True for field in _FEATURE_FIELDS}
+
+
+def _feature_keyboard(
+    translator: Translator,
+    survival: bool = False,
+    inventory: bool = False,
+    abilities: bool = False,
+    map_feature: bool = False,
+) -> InlineKeyboardMarkup:
+    s_label = translator.t("feat_survival")
+    i_label = translator.t("feat_inventory")
+    a_label = translator.t("feat_abilities")
+    m_label = translator.t("feat_map")
+    b_label = translator.t("ns_btn_back")
+    c_label = translator.t("ns_btn_confirm")
+
+    btn_survival = InlineKeyboardButton(
+        text=f"{'☑️' if survival else '☐'} {s_label}",
+        callback_data=encode("feat_toggle", "survival"),
+    )
+    btn_inventory = InlineKeyboardButton(
+        text=f"{'☑️' if inventory else '☐'} {i_label}",
+        callback_data=encode("feat_toggle", "inventory"),
+    )
+    btn_abilities = InlineKeyboardButton(
+        text=f"{'☑️' if abilities else '☐'} {a_label}",
+        callback_data=encode("feat_toggle", "abilities"),
+    )
+    btn_map = InlineKeyboardButton(
+        text=f"{'☑️' if map_feature else '☐'} {m_label}",
+        callback_data=encode("feat_toggle", "map"),
+    )
+    btn_back = InlineKeyboardButton(text=b_label, callback_data=encode("ns_back"))
+    btn_confirm = InlineKeyboardButton(text=c_label, callback_data=encode("feat_continue"))
+
+    rows: list[list[InlineKeyboardButton]] = [
+        [btn_survival, btn_inventory],
+        [btn_abilities, btn_map],
+        [btn_back, btn_confirm],
+    ]
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 async def _go_confirm(
@@ -340,6 +408,7 @@ def _seed_from_data(data: dict[str, object]) -> SeedSetup:
         difficulty=difficulty,
         section_length=length,
         fate_dice=_fate_enabled(data, difficulty),
+        **_feature_values(data),
     )
 
 
@@ -353,6 +422,10 @@ def _seed_values(setup: SeedSetup) -> dict[str, str | bool | None]:
         "difficulty": setup.difficulty.value,
         "section_length": setup.section_length.value,
         "fate_dice": setup.fate_dice,
+        "survival": setup.survival,
+        "inventory": setup.inventory,
+        "abilities": setup.abilities,
+        "map": setup.map,
         "randomized": False,
         "editing": False,
     }
@@ -404,6 +477,7 @@ def _confirmation_card(translator: Translator, data: dict[str, object]) -> str:
     premise = data.get("premise")
     protagonist = data.get("protagonist")
     fate = _fate_enabled(data, difficulty)
+    features = _feature_values(data)
     return translator.t(
         "ns_confirm_card",
         genre=genre_label(genre_value, language),
@@ -414,6 +488,10 @@ def _confirmation_card(translator: Translator, data: dict[str, object]) -> str:
         difficulty=translator.t(f"difficulty_{difficulty.value}"),
         length=translator.t(f"length_{length.value}"),
         fate=translator.t("ns_fate_on" if fate else "ns_fate_off"),
+        survival=translator.t(f"feat_survival_{'on' if features['survival'] else 'off'}"),
+        inventory=translator.t(f"feat_inventory_{'on' if features['inventory'] else 'off'}"),
+        abilities=translator.t(f"feat_abilities_{'on' if features['abilities'] else 'off'}"),
+        map=translator.t(f"feat_map_{'on' if features['map'] else 'off'}"),
     )
 
 
@@ -443,6 +521,7 @@ def _setup_from(user: User, data: dict[str, object]) -> StorySetup:
         difficulty=difficulty,
         section_length=length,
         fate_dice=_fate_enabled(data, difficulty),
+        **_feature_values(data),
     )
 
 
@@ -488,13 +567,19 @@ async def on_new_command(
 @router.message(Command("random"))
 async def on_random_command(
     message: Message,
+    user: User,
     translator: Translator,
     state: FSMContext,
     repository: Repository | None = None,
     bot_username: str = "",
 ) -> None:
     await open_random_story(
-        message, translator, state, repository=repository, bot_username=bot_username
+        message,
+        translator,
+        state,
+        preferences=user.preferences,
+        repository=repository,
+        bot_username=bot_username,
     )
 
 
@@ -508,7 +593,14 @@ async def open_new_story(
 ) -> None:
     await state.clear()
     await state.set_state(NewStory.GENRE)
-    await state.update_data(bot_username=bot_username)
+    # Remember last feature choices; first-use default all four toggles off
+    await state.update_data(
+        bot_username=bot_username,
+        survival=user.preferences.survival,
+        inventory=user.preferences.inventory,
+        abilities=user.preferences.abilities,
+        map=user.preferences.map,
+    )
     await _render_genre(message, translator, user.preferences.language)
 
 
@@ -517,12 +609,19 @@ async def open_random_story(
     translator: Translator,
     state: FSMContext,
     *,
+    preferences: UserPreferences | None = None,
     repository: Repository | None = None,
     bot_username: str = "",
 ) -> None:
     await state.clear()
-    await state.update_data(_random_values(), bot_username=bot_username)
-    await _go_confirm(message, translator, state, randomized=True, repository=repository)
+    features = (
+        {field: getattr(preferences, field) for field in _FEATURE_FIELDS}
+        if preferences is not None
+        else None
+    )
+    await state.set_state(NewStory.FEATURES)
+    await state.update_data(_random_values(features), bot_username=bot_username)
+    await _render_features(message, translator, data=await state.get_data())
 
 
 async def open_seed_story(
@@ -566,8 +665,10 @@ async def on_genre(
         await target.answer(translator.t("ns_custom_genre_title"))
         return
     if value == "random":
-        await state.update_data(_random_values())
-        await _go_confirm(target, translator, state, randomized=True, repository=repository)
+        data = await state.get_data()
+        await state.update_data(_random_values(_feature_values(data)))
+        await state.set_state(NewStory.FEATURES)
+        await _render_features(target, translator, data=await state.get_data())
         return
     if value in {genre.value for genre in all_genres()}:
         await state.update_data(genre=value)
@@ -788,7 +889,8 @@ async def on_length(
         return
     if await _finish_step(target, translator, state, repository):
         return
-    await _go_confirm(target, translator, state, repository=repository)
+    await state.set_state(NewStory.FEATURES)
+    await _render_features(target, translator, data=await state.get_data())
 
 
 @router.callback_query(F.data.startswith("1.ns_edit."))
@@ -827,6 +929,9 @@ async def on_edit(callback: CallbackQuery, translator: Translator, state: FSMCon
         case "section_length":
             await state.set_state(NewStory.SECTION_LENGTH)
             await _render_length(target, translator)
+        case "features":
+            await state.set_state(NewStory.FEATURES)
+            await _render_features(target, translator, data=await state.get_data())
 
 
 @router.callback_query(F.data == encode("ns_fate"))
@@ -849,6 +954,48 @@ async def on_fate_toggle(
     await _go_confirm(target, translator, state, repository=repository)
 
 
+@router.callback_query(F.data.startswith("1.feat_toggle."))
+async def on_feat_toggle(
+    callback: CallbackQuery,
+    translator: Translator,
+    state: FSMContext,
+) -> None:
+    await callback.answer()
+    if await state.get_state() != NewStory.FEATURES:
+        await _stale(callback, translator)
+        return
+    target = _message_of(callback)
+    if target is None:
+        return
+    value = _callback_part(callback)
+    if value not in {"survival", "inventory", "abilities", "map"}:
+        await _stale(callback, translator)
+        return
+    data = await state.get_data()
+    current = data.get(value, False)
+    await state.update_data({value: current is not True})
+    await _render_features(target, translator, data=await state.get_data())
+
+
+@router.callback_query(F.data == encode("feat_continue"))
+async def on_features_continue(
+    callback: CallbackQuery,
+    translator: Translator,
+    state: FSMContext,
+    repository: Repository | None = None,
+) -> None:
+    await callback.answer()
+    if await state.get_state() != NewStory.FEATURES:
+        await _stale(callback, translator)
+        return
+    target = _message_of(callback)
+    if target is None:
+        return
+    if await _finish_step(target, translator, state, repository):
+        return
+    await _go_confirm(target, translator, state, repository=repository)
+
+
 @router.callback_query(F.data == encode("ns_reroll"))
 async def on_reroll(
     callback: CallbackQuery,
@@ -863,7 +1010,8 @@ async def on_reroll(
     target = _message_of(callback)
     if target is None:
         return
-    await state.update_data(_random_values())
+    data = await state.get_data()
+    await state.update_data(_random_values(_feature_values(data)))
     await _go_confirm(target, translator, state, randomized=True, repository=repository)
 
 
@@ -893,6 +1041,9 @@ async def on_confirm(
 
     data = await state.get_data()
     setup = _setup_from(user, data)
+    # Remember last feature choices
+    preferences = replace(user.preferences, **_feature_values(data))
+    await repository.save_preferences(user.user_id, preferences)
     await store_seed(repository, _seed_from_data(data), created_at=utc_now())
     stored_bot_username = data.get("bot_username")
     bot_username = stored_bot_username if isinstance(stored_bot_username, str) else ""
@@ -963,8 +1114,11 @@ async def on_back(
     elif current == NewStory.SECTION_LENGTH:
         await state.set_state(NewStory.DIFFICULTY)
         await _render_difficulty(target, translator)
-    elif current == NewStory.CONFIRM:
+    elif current == NewStory.FEATURES:
         await state.set_state(NewStory.SECTION_LENGTH)
         await _render_length(target, translator)
+    elif current == NewStory.CONFIRM:
+        await state.set_state(NewStory.FEATURES)
+        await _render_features(target, translator, data=data)
     else:
         await _stale(callback, translator)

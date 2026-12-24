@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import random
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -22,6 +23,8 @@ from destinies.bot.routers.story_setup import (
     on_custom_genre,
     on_difficulty,
     on_edit,
+    on_feat_toggle,
+    on_features_continue,
     on_genre,
     on_length,
     on_new_command,
@@ -61,6 +64,7 @@ EDIT_FIELDS = (
     "tone",
     "difficulty",
     "section_length",
+    "features",
 )
 
 
@@ -124,7 +128,15 @@ async def test_full_flow_collects_choices_into_a_setup(repository: Repository) -
     await click("ns_pov", POV.FIRST.value)
     await click("ns_tone", Tone.DARK.value)
     await click("ns_difficulty", Difficulty.BRUTAL.value)
+    assert await state.get_state() == NewStory.SECTION_LENGTH
     await click("ns_length", SectionLength.LONG.value)
+    assert await state.get_state() == NewStory.FEATURES
+    feature_callback, _ = make_callback(encode("feat_toggle", "survival"), message=message)
+    await on_feat_toggle(feature_callback, TRANSLATOR, state)
+    feature_callback, _ = make_callback(encode("feat_toggle", "inventory"), message=message)
+    await on_feat_toggle(feature_callback, TRANSLATOR, state)
+    continue_callback, _ = make_callback(encode("feat_continue"), message=message)
+    await on_features_continue(continue_callback, TRANSLATOR, state)
     assert await state.get_state() == NewStory.CONFIRM
 
     setup = _setup_from(user, await state.get_data())
@@ -137,6 +149,10 @@ async def test_full_flow_collects_choices_into_a_setup(repository: Repository) -
     assert setup.difficulty is Difficulty.BRUTAL
     assert setup.section_length is SectionLength.LONG
     assert setup.fate_dice is True
+    assert setup.survival is True
+    assert setup.inventory is True
+    assert setup.abilities is False
+    assert setup.map is False
     assert setup.language is Language.EN
     assert setup.user_id == 1
 
@@ -144,6 +160,8 @@ async def test_full_flow_collects_choices_into_a_setup(repository: Repository) -
     card = str(confirm["text"])
     assert "Mara Vale" in card
     assert "A storm finds us." in card
+    assert TRANSLATOR.t("feat_survival_on") in card
+    assert TRANSLATOR.t("feat_inventory_on") in card
     callbacks = _button_callbacks(confirm)
     assert encode("ns_confirm") in callbacks
     for field in EDIT_FIELDS:
@@ -164,10 +182,10 @@ async def test_random_command_opens_the_full_confirm_card() -> None:
     state = _state()
     message, sent = make_message()
 
-    await on_random_command(message, TRANSLATOR, state)
+    await on_random_command(message, _user(), TRANSLATOR, state)
 
     data = await state.get_data()
-    assert await state.get_state() == NewStory.CONFIRM
+    assert await state.get_state() == NewStory.FEATURES
     assert data["randomized"] is True
     assert data["genre"] in {genre.value for genre in all_genres()}
     assert data["premise"] in RANDOM_PREMISES
@@ -176,6 +194,11 @@ async def test_random_command_opens_the_full_confirm_card() -> None:
     assert data["tone"] in {tone.value for tone in Tone}
     assert data["difficulty"] in {difficulty.value for difficulty in Difficulty}
     assert data["section_length"] in {length.value for length in SectionLength}
+    callbacks = _button_callbacks(sent[-1])
+    assert encode("feat_continue") in callbacks
+    continue_callback, _ = make_callback(encode("feat_continue"), message=message)
+    await on_features_continue(continue_callback, TRANSLATOR, state)
+    assert await state.get_state() == NewStory.CONFIRM
     callbacks = _button_callbacks(sent[-1])
     assert encode("ns_confirm") in callbacks
     assert encode("ns_reroll") in callbacks
@@ -193,11 +216,46 @@ async def test_menu_random_button_opens_the_full_setup(repository: Repository) -
 
     await on_menu(callback, TRANSLATOR, user, repository, state, PlaySession())
 
-    assert await state.get_state() == NewStory.CONFIRM
+    assert await state.get_state() == NewStory.FEATURES
     data = await state.get_data()
     assert data["genre"] in {genre.value for genre in all_genres()}
     assert data["randomized"] is True
-    assert encode("ns_reroll") in _button_callbacks(sent[-1])
+    assert data["survival"] is user.preferences.survival
+    assert encode("feat_continue") in _button_callbacks(sent[-1])
+    continue_callback, _ = make_callback(encode("feat_continue"), message=message)
+    await on_features_continue(continue_callback, TRANSLATOR, state, repository)
+    assert await state.get_state() == NewStory.CONFIRM
+
+
+async def test_random_setup_preserves_saved_gameplay_preferences() -> None:
+    preferences = replace(
+        UserPreferences(language=Language.EN), survival=True, abilities=True, map=True
+    )
+    user = replace(_user(), preferences=preferences)
+    state = _state()
+    message, sent = make_message()
+
+    await on_random_command(message, user, TRANSLATOR, state)
+
+    data = await state.get_data()
+    assert await state.get_state() == NewStory.FEATURES
+    assert data["survival"] is True
+    assert data["inventory"] is False
+    assert data["abilities"] is True
+    assert data["map"] is True
+    feature_callback, _ = make_callback(encode("feat_toggle", "inventory"), message=message)
+    await on_feat_toggle(feature_callback, TRANSLATOR, state)
+    continue_callback, _ = make_callback(encode("feat_continue"), message=message)
+    await on_features_continue(continue_callback, TRANSLATOR, state)
+
+    setup = _setup_from(user, await state.get_data())
+    assert (setup.survival, setup.inventory, setup.abilities, setup.map) == (
+        True,
+        True,
+        True,
+        True,
+    )
+    assert encode("ns_confirm") in _button_callbacks(sent[-1])
 
 
 async def test_random_setup_covers_every_enum_value_across_seeds() -> None:
@@ -327,6 +385,9 @@ async def test_gentle_never_offers_fate_dice() -> None:
 
     await on_length(callback, TRANSLATOR, state)
 
+    assert await state.get_state() == NewStory.FEATURES
+    continue_callback, _ = make_callback(encode("feat_continue"), message=message)
+    await on_features_continue(continue_callback, TRANSLATOR, state)
     assert await state.get_state() == NewStory.CONFIRM
     assert encode("ns_fate") not in _button_callbacks(sent[-1])
     assert _setup_from(_user(), await state.get_data()).fate_dice is False
@@ -435,6 +496,7 @@ async def test_hero_can_be_skipped() -> None:
         ("tone", NewStory.TONE),
         ("difficulty", NewStory.DIFFICULTY),
         ("section_length", NewStory.SECTION_LENGTH),
+        ("features", NewStory.FEATURES),
     ],
 )
 async def test_confirm_edit_buttons_jump_to_their_step(field: str, expected_state: str) -> None:
@@ -496,7 +558,7 @@ async def test_random_picks_a_complete_setup_from_the_genre_step() -> None:
 
     await on_genre(callback, TRANSLATOR, user, state)
 
-    assert await state.get_state() == NewStory.CONFIRM
+    assert await state.get_state() == NewStory.FEATURES
     data = await state.get_data()
     assert data["genre"] in {genre.value for genre in all_genres()}
     assert data["premise"] in RANDOM_PREMISES
@@ -505,6 +567,10 @@ async def test_random_picks_a_complete_setup_from_the_genre_step() -> None:
     assert data["tone"] in {tone.value for tone in Tone}
     assert data["difficulty"] in {difficulty.value for difficulty in Difficulty}
     assert data["section_length"] in {length.value for length in SectionLength}
+    assert encode("feat_continue") in _button_callbacks(sent[-1])
+    continue_callback, _ = make_callback(encode("feat_continue"), message=message)
+    await on_features_continue(continue_callback, TRANSLATOR, state)
+    assert await state.get_state() == NewStory.CONFIRM
     assert encode("ns_reroll") in _button_callbacks(sent[-1])
 
 

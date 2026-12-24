@@ -37,6 +37,9 @@ _GENRE_VALUES = tuple(genre.value for genre in all_genres())
 _TONE_VALUES = tuple(tone.value for tone in Tone)
 _DIFFICULTY_VALUES = tuple(difficulty.value for difficulty in Difficulty)
 _LENGTH_VALUES = tuple(length.value for length in SectionLength)
+_LEGACY_GENRE_VALUES = _GENRE_VALUES[:12]
+_LEGACY_TONE_VALUES = ("balanced", "cinematic", "dark", "light", "mysterious", "epic")
+_LEGACY_LENGTH_VALUES = ("short", "balanced", "long")
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,6 +52,10 @@ class SeedSetup:
     difficulty: Difficulty
     section_length: SectionLength
     fate_dice: bool = False
+    survival: bool = False
+    inventory: bool = False
+    abilities: bool = False
+    map: bool = False
 
     @classmethod
     def from_story(cls, story: Story) -> SeedSetup:
@@ -61,6 +68,10 @@ class SeedSetup:
             difficulty=story.difficulty,
             section_length=story.section_length,
             fate_dice=story.fate_dice,
+            survival=story.survival,
+            inventory=story.inventory,
+            abilities=story.abilities,
+            map=story.map,
         )
 
 
@@ -74,6 +85,10 @@ def make_seed_setup(
     difficulty: Difficulty,
     section_length: SectionLength,
     fate_dice: bool = False,
+    survival: bool = False,
+    inventory: bool = False,
+    abilities: bool = False,
+    map: bool = False,
 ) -> SeedSetup:
     cleaned_genre = clean_user_text(genre, MAX_CUSTOM_GENRE_LENGTH)
     if not cleaned_genre:
@@ -89,11 +104,15 @@ def make_seed_setup(
         difficulty=difficulty,
         section_length=section_length,
         fate_dice=fate_dice and difficulty is not Difficulty.GENTLE,
+        survival=survival,
+        inventory=inventory,
+        abilities=abilities,
+        map=map,
     )
 
 
 def seed_code(setup: SeedSetup) -> str:
-    """Base32 of the structured setup, plus a short hash when custom text exists."""
+    """Encode setup choices in base32, adding a short hash for custom text."""
     genre_index = _GENRE_VALUES.index(setup.genre) if setup.genre in _GENRE_VALUES else 15
     premise_index = (
         RANDOM_PREMISES.index(setup.premise)
@@ -102,11 +121,18 @@ def seed_code(setup: SeedSetup) -> str:
     )
     value = genre_index
     value = (value << 1) | (0 if setup.pov is POV.FIRST else 1)
-    value = (value << 3) | _TONE_VALUES.index(setup.tone.value)
+    value = (value << 4) | _TONE_VALUES.index(setup.tone.value)
     value = (value << 2) | _DIFFICULTY_VALUES.index(setup.difficulty.value)
     value = (value << 2) | _LENGTH_VALUES.index(setup.section_length.value)
     value = (value << 1) | int(setup.fate_dice)
     value = (value << 4) | premise_index
+    feature_bits = (
+        int(setup.survival) << 3
+        | int(setup.inventory) << 2
+        | int(setup.abilities) << 1
+        | int(setup.map)
+    )
+    value = (value << 4) | feature_bits
     base = base64.b32encode(value.to_bytes(3, "big")).decode("ascii").rstrip("=")
     if not _needs_hash(setup):
         return base
@@ -124,6 +150,10 @@ def seed_payload_json(setup: SeedSetup) -> str:
             "difficulty": setup.difficulty.value,
             "section_length": setup.section_length.value,
             "fate_dice": setup.fate_dice,
+            "survival": setup.survival,
+            "inventory": setup.inventory,
+            "abilities": setup.abilities,
+            "map": setup.map,
         },
         ensure_ascii=False,
         sort_keys=True,
@@ -152,6 +182,9 @@ def seed_setup_from_json(raw: str) -> SeedSetup | None:
     fate = data.get("fate_dice")
     if not isinstance(fate, bool):
         return None
+    features = tuple(data.get(key, False) for key in ("survival", "inventory", "abilities", "map"))
+    if any(not isinstance(feature, bool) for feature in features):
+        return None
     try:
         return make_seed_setup(
             genre=genre,
@@ -162,6 +195,10 @@ def seed_setup_from_json(raw: str) -> SeedSetup | None:
             difficulty=Difficulty(str(data.get("difficulty"))),
             section_length=SectionLength(str(data.get("section_length"))),
             fate_dice=fate,
+            survival=cast("bool", features[0]),
+            inventory=cast("bool", features[1]),
+            abilities=cast("bool", features[2]),
+            map=cast("bool", features[3]),
         )
     except ValueError:
         return None
@@ -185,7 +222,7 @@ async def resolve_seed(repository: Repository, payload: str) -> SeedSetup | None
     if raw is None:
         return None
     setup = seed_setup_from_json(raw)
-    if setup is None or seed_code(setup) != code:
+    if setup is None or (seed_code(setup) != code and _legacy_seed_code(setup) != code):
         return None
     return setup
 
@@ -214,6 +251,55 @@ def _needs_hash(setup: SeedSetup) -> bool:
         or (setup.premise is not None and setup.premise not in RANDOM_PREMISES)
         or setup.protagonist is not None
     )
+
+
+def _legacy_seed_code(setup: SeedSetup) -> str | None:
+    if (
+        setup.genre not in _LEGACY_GENRE_VALUES
+        or setup.tone.value not in _LEGACY_TONE_VALUES
+        or setup.section_length.value not in _LEGACY_LENGTH_VALUES
+        or setup.survival
+        or setup.inventory
+        or setup.abilities
+        or setup.map
+    ):
+        return None
+    premise_index = (
+        RANDOM_PREMISES.index(setup.premise)
+        if setup.premise in RANDOM_PREMISES
+        else (12 if setup.premise is None else 13)
+    )
+    value = _LEGACY_GENRE_VALUES.index(setup.genre)
+    value = (value << 1) | (0 if setup.pov is POV.FIRST else 1)
+    value = (value << 3) | _LEGACY_TONE_VALUES.index(setup.tone.value)
+    value = (value << 2) | _DIFFICULTY_VALUES.index(setup.difficulty.value)
+    value = (value << 2) | _LEGACY_LENGTH_VALUES.index(setup.section_length.value)
+    value = (value << 1) | int(setup.fate_dice)
+    value = (value << 4) | premise_index
+    base = base64.b32encode(value.to_bytes(3, "big")).decode("ascii").rstrip("=")
+    if not _needs_hash(setup):
+        return base
+    return base + _legacy_custom_suffix(setup)
+
+
+def _legacy_custom_suffix(setup: SeedSetup) -> str:
+    payload = json.dumps(
+        {
+            "genre": setup.genre,
+            "premise": setup.premise,
+            "protagonist": setup.protagonist,
+            "pov": setup.pov.value,
+            "tone": setup.tone.value,
+            "difficulty": setup.difficulty.value,
+            "section_length": setup.section_length.value,
+            "fate_dice": setup.fate_dice,
+        },
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    digest = hashlib.blake2s(payload.encode("utf-8"), digest_size=_CUSTOM_FIELD_LIMIT).digest()
+    return base64.b32encode(digest).decode("ascii").rstrip("=")
 
 
 def _custom_suffix(setup: SeedSetup) -> str:

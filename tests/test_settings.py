@@ -238,11 +238,29 @@ async def test_data_export_contains_only_the_requesting_user(repository: Reposit
 
     await repository.upsert_user(1, "a", "A", NOW)
     await repository.upsert_user(2, "b", "B", NOW)
+    user = await repository.get_user(1)
+    assert user is not None
+    await repository.save_preferences(
+        1,
+        replace(
+            user.preferences,
+            survival=True,
+            inventory=True,
+            abilities=True,
+            map=True,
+        ),
+    )
     first = replace(
         _story(story_id="s1", user_id=1, status=StoryStatus.ACTIVE),
         cover_seed=7,
         fate_dice=True,
         state_json='{"health": 72}',
+        survival=True,
+        inventory=True,
+        abilities=True,
+        map=True,
+        map_uses=2,
+        map_last_turn=3,
         parent_story_id="parent",
         forked_at_seq=4,
     )
@@ -272,6 +290,15 @@ async def test_data_export_contains_only_the_requesting_user(repository: Reposit
     assert '"cover_seed": 7' in rendered
     assert '"fate_dice": true' in rendered
     assert '"state_json": {"health": 72}' in rendered
+    assert '"survival": true' in rendered
+    assert '"inventory": true' in rendered
+    assert '"abilities": true' in rendered
+    assert '"map": true' in rendered
+    assert '"map_uses": 2' in rendered
+    assert '"map_last_turn": 3' in rendered
+    preferences = backup["preferences"]
+    assert isinstance(preferences, dict)
+    assert preferences["map"] is True
     assert '"parent_story_id": "parent"' in rendered
     assert '"forked_at_seq": 4' in rendered
     stories = backup["stories"]

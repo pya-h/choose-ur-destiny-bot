@@ -70,6 +70,10 @@ async def cmd_daily(
         difficulty=user.preferences.difficulty,
         section_length=user.preferences.section_length,
         fate_dice=user.preferences.difficulty is Difficulty.BRUTAL,
+        survival=user.preferences.survival,
+        inventory=user.preferences.inventory,
+        abilities=user.preferences.abilities,
+        map=user.preferences.map,
     )
 
     result = await run_opening(

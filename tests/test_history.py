@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import asyncio
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from destinies.bot.callbacks import encode
 from destinies.bot.i18n import translator_for
 from destinies.bot.routers.history import (
     PAGE_SIZE,
@@ -14,8 +16,11 @@ from destinies.bot.routers.history import (
     _read_full,  # pyright: ignore[reportPrivateUsage]
     _recap,  # pyright: ignore[reportPrivateUsage]
     _story_view,  # pyright: ignore[reportPrivateUsage]
+    on_stories,
+    on_story,
     show_stories,
 )
+from destinies.bot.session import PlaySession
 from destinies.db.repository import Repository
 from destinies.story.models import (
     POV,
@@ -29,7 +34,7 @@ from destinies.story.models import (
     User,
     UserPreferences,
 )
-from tests.bot_support import make_message
+from tests.bot_support import make_callback, make_message
 
 NOW = datetime(2026, 1, 1, 12, tzinfo=UTC)
 TR = translator_for(Language.EN)
@@ -359,6 +364,71 @@ async def test_delete_removes_story_and_turns(repository: Repository) -> None:
     assert await repository.get_story(1, story.id) is None
     assert await repository.recent_turns(story.id, 10) == ()
     assert await repository.get_active_story(1) is None
+
+
+async def test_bulk_delete_finished_requires_confirmation_and_is_user_scoped(
+    repository: Repository,
+) -> None:
+    await repository.upsert_user(1, "p", "P", NOW)
+    await repository.upsert_user(2, "q", "Q", NOW)
+    await _make(repository, _story("active", status=StoryStatus.ACTIVE))
+    await _make(repository, _story("finished", status=StoryStatus.ENDED))
+    await _make(repository, _story("other", user_id=2, status=StoryStatus.GAME_OVER))
+    message, sent = make_message()
+
+    confirm, _ = make_callback(encode("stories", "delete_finished"), message=message, user_id=1)
+    await on_stories(confirm, TR, _user(), repository)
+    assert await repository.get_story(1, "finished") is not None
+    confirm_delete, _ = make_callback(
+        encode("stories", "delete_finished_confirm"), message=message, user_id=1
+    )
+    await on_stories(confirm_delete, TR, _user(), repository)
+
+    assert await repository.get_story(1, "active") is not None
+    assert await repository.get_story(1, "finished") is None
+    assert await repository.get_story(2, "other") is not None
+    assert any(TR.t("delete_finished_done") in str(item["text"]) for item in sent)
+
+
+async def test_single_story_delete_requires_confirmation(repository: Repository) -> None:
+    await repository.upsert_user(1, "p", "P", NOW)
+    story = _story("single", status=StoryStatus.ENDED)
+    await _make(repository, story)
+    message, sent = make_message()
+    session = PlaySession()
+    delete, _ = make_callback(encode("story", "delete", story.id), message=message, user_id=1)
+
+    await on_story(delete, TR, _user(), repository, session)
+
+    assert await repository.get_story(1, story.id) is not None
+    confirm, _ = make_callback(
+        encode("story", "delete_confirm", story.id), message=message, user_id=1
+    )
+    await on_story(confirm, TR, _user(), repository, session)
+
+    assert await repository.get_story(1, story.id) is None
+    assert any(TR.t("delete_done") in str(item["text"]) for item in sent)
+
+
+async def test_active_story_deletion_waits_for_the_play_session_lock(
+    repository: Repository,
+) -> None:
+    await repository.upsert_user(1, "p", "P", NOW)
+    story = _story("active-delete", status=StoryStatus.ACTIVE)
+    await _make(repository, story)
+    message, _sent = make_message()
+    callback, _ = make_callback(
+        encode("story", "delete_confirm", story.id), message=message, user_id=1
+    )
+    session = PlaySession()
+
+    async with session.exclusive():
+        deletion = asyncio.create_task(on_story(callback, TR, _user(), repository, session))
+        await asyncio.sleep(0)
+        assert not deletion.done()
+
+    await deletion
+    assert await repository.get_story(1, story.id) is None
 
 
 async def test_abandoned_stories_do_not_count_as_finished(repository: Repository) -> None:

@@ -86,6 +86,58 @@ async def test_migrations_apply_twice(database: Database) -> None:
     assert int(version["user_version"]) == MIGRATIONS[-1].version
 
 
+async def test_v14_migrates_an_existing_v13_database(database: Database) -> None:
+    await database.execute(
+        "CREATE TABLE migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)"
+    )
+    for migration in MIGRATIONS[:-1]:
+        async with database.transaction() as connection:
+            for statement in migration.statements:
+                await connection.execute(statement)
+            await connection.execute(
+                "INSERT INTO migrations (version, applied_at) VALUES (?, ?)",
+                (migration.version, NOW.isoformat()),
+            )
+        await database.execute(f"PRAGMA user_version = {migration.version}")
+
+    await apply_migrations(database, now=NOW)
+
+    user_columns = await database.fetch_all("PRAGMA table_info(users)")
+    story_columns = await database.fetch_all("PRAGMA table_info(stories)")
+    assert {"survival", "inventory", "abilities", "map"} <= {
+        str(row["name"]) for row in user_columns
+    }
+    assert {"survival", "inventory", "abilities", "map", "map_uses", "map_last_turn"} <= {
+        str(row["name"]) for row in story_columns
+    }
+    version = await database.fetch_one("PRAGMA user_version")
+    assert version is not None
+    assert int(version["user_version"]) == 14
+
+
+async def test_gameplay_preferences_and_story_flags_round_trip(repository: Repository) -> None:
+    await repository.upsert_user(1, "tester", "Tester", NOW)
+    preferences = replace(
+        UserPreferences(), survival=True, inventory=True, abilities=True, map=True
+    )
+    assert await repository.save_preferences(1, preferences) is True
+    user = await repository.get_user(1)
+    assert user is not None
+    assert user.preferences == preferences
+
+    story = replace(
+        make_story("features"),
+        survival=True,
+        inventory=True,
+        abilities=True,
+        map=True,
+        map_uses=2,
+        map_last_turn=4,
+    )
+    await repository.create_story(story)
+    assert await repository.get_story(1, story.id) == story
+
+
 async def test_v5_streaming_values_migrate_to_typed_modes(database: Database) -> None:
     await database.execute(
         "CREATE TABLE migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)"

@@ -22,6 +22,7 @@ from destinies.bot.flood import with_flood_retry
 from destinies.bot.i18n import Translator
 from destinies.bot.keyboards import back_to_menu
 from destinies.bot.routers.export import export_keyboard, sanitized_filename
+from destinies.bot.session import PlaySession
 from destinies.bot.streaming import MAX_TELEGRAM_CHARS, render_chunks
 from destinies.db.repository import Repository, StoryNotFoundError
 from destinies.export.text import render_txt
@@ -127,6 +128,14 @@ async def show_stories(
                 )
             ]
         )
+    rows.append(
+        [
+            InlineKeyboardButton(
+                text=translator.t("btn_delete_finished"),
+                callback_data=encode("stories", "delete_finished"),
+            )
+        ]
+    )
     rows.append(
         [InlineKeyboardButton(text=translator.t("btn_back"), callback_data=encode("menu", "home"))]
     )
@@ -348,11 +357,43 @@ async def on_stories(
         await show_stories(target, translator, user, repository)
     elif part == "page":
         await show_stories(target, translator, user, repository, cursor=rest[0] if rest else "")
+    elif part == "delete_finished":
+        await target.answer(
+            translator.t("delete_finished_confirm"),
+            reply_markup=InlineKeyboardMarkup(
+                inline_keyboard=[
+                    [
+                        InlineKeyboardButton(
+                            text=translator.t("btn_delete_finished"),
+                            callback_data=encode("stories", "delete_finished_confirm"),
+                        ),
+                        InlineKeyboardButton(
+                            text=translator.t("ns_btn_cancel"),
+                            callback_data=encode("stories", "delete_finished_cancel"),
+                        ),
+                    ]
+                ]
+            ),
+        )
+    elif part == "delete_finished_confirm":
+        deleted = await repository.delete_finished_stories(user.user_id)
+        if deleted == 0:
+            await target.answer(translator.t("delete_finished_none"))
+        else:
+            await target.answer(translator.t("delete_finished_done"))
+        await show_stories(target, translator, user, repository)
+    elif part == "delete_finished_cancel":
+        await target.answer(translator.t("delete_cancelled"))
+        await show_stories(target, translator, user, repository)
 
 
 @router.callback_query(F.data.startswith("1.story."))
 async def on_story(
-    callback: CallbackQuery, translator: Translator, user: User, repository: Repository
+    callback: CallbackQuery,
+    translator: Translator,
+    user: User,
+    repository: Repository,
+    session: PlaySession | None = None,
 ) -> None:
     await callback.answer()
     target = _message_of(callback)
@@ -397,11 +438,14 @@ async def on_story(
             ),
         )
     elif action == "delete_confirm":
-        story_check = await repository.get_story(user.user_id, story_id)
-        if story_check is None:
+        if session is None:
+            deleted = await repository.delete_story(user.user_id, story_id)
+        else:
+            async with session.exclusive():
+                deleted = await repository.delete_story(user.user_id, story_id)
+        if not deleted:
             await target.answer(translator.t("story_not_found"))
             return
-        await repository.delete_story(user.user_id, story_id)
         await target.answer(translator.t("delete_done"))
     elif action == "delete_cancel":
         await target.answer(translator.t("delete_cancelled"))

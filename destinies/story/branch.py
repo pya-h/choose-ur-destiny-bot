@@ -57,6 +57,8 @@ async def branch_story(
         ended_at=None,
         parent_story_id=parent.id,
         forked_at_seq=seq,
+        map_uses=0,
+        map_last_turn=None,
     )
     await repository.commit_story(
         story,

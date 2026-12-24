@@ -210,6 +210,12 @@ def render_codex(translator_labels: dict[str, str], story: Story) -> str:
             f"{translator_labels.get('companions', 'Companions')}: "
             + ", ".join(hero_state.companions)
         )
+    if hero_state.abilities:
+        state_lines.append(
+            f"{translator_labels.get('abilities', 'Abilities')}: " + ", ".join(hero_state.abilities)
+        )
+    if hero_state.map:
+        state_lines.append(f"{translator_labels.get('map', 'Map')}:\n{hero_state.map}")
     if state_lines:
         lines.append("")
         lines.append(translator_labels.get("state", "Status"))

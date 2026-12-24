@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime
 
-from destinies.story.codex import derive_codex_report
+from destinies.story.codex import derive_codex_report, render_codex
 from destinies.story.models import (
     POV,
     Difficulty,
@@ -73,3 +74,28 @@ def test_codex_derives_people_places_items_promises() -> None:
     assert any("promised" in promise.lower() for promise in report.promises)
     assert any("library" in place.lower() or "city" in place.lower() for place in report.places)
     assert report.facts  # raw facts retained
+
+
+def test_codex_renders_abilities_and_the_current_map() -> None:
+    story = replace(
+        _story([]),
+        state_json=(
+            '{"abilities":["echo sense"],"map":"@---*","health":72,"location":"Old Harbour"}'
+        ),
+    )
+
+    rendered = render_codex(
+        {
+            "title": "Codex",
+            "state": "Status",
+            "health": "Health",
+            "location": "Location",
+            "abilities": "Abilities",
+            "map": "Map",
+            "empty": "Empty",
+        },
+        story,
+    )
+
+    assert "Abilities: echo sense" in rendered
+    assert "Map:\n@---*" in rendered

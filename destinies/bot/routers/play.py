@@ -41,10 +41,11 @@ from destinies.story.engine import (
     TurnResult,
     UndoUnavailableError,
 )
-from destinies.story.models import ProviderModel, Story, StorySetup, StreamMode, User
+from destinies.story.models import Difficulty, ProviderModel, Story, StorySetup, StreamMode, User
 from destinies.story.seeds import seed_link_for_story
-from destinies.story.state import compact_state_line, has_state, state_from_json
+from destinies.story.state import compact_state_line, has_state, state_from_json, state_to_json
 from destinies.story.text import MAX_ACTION_LENGTH, has_control_characters
+from destinies.timeutil import utc_now
 from destinies.timing import Stopwatch
 
 logger = logging.getLogger(__name__)
@@ -56,9 +57,20 @@ type TurnPrepare = Callable[[], Awaitable[TurnRunner | str]]
 type StoryValidator = Callable[[Story | None], str | None]
 
 _SUGGESTION_LABEL_LENGTH = 60
+_MAP_LIMITS: dict[Difficulty, tuple[int, int]] = {
+    Difficulty.GENTLE: (5, 1),
+    Difficulty.BALANCED: (3, 2),
+    Difficulty.BRUTAL: (2, 3),
+}
 
 
-def turn_keyboard(translator: Translator, *, suggestions: bool = True) -> InlineKeyboardMarkup:
+def turn_keyboard(
+    translator: Translator,
+    *,
+    suggestions: bool = True,
+    show_map: bool = False,
+    show_details: bool = False,
+) -> InlineKeyboardMarkup:
     rows = [
         [
             InlineKeyboardButton(
@@ -84,6 +96,22 @@ def turn_keyboard(translator: Translator, *, suggestions: bool = True) -> Inline
                 ),
             ]
         )
+    map_row: list[InlineKeyboardButton] = []
+    if show_map:
+        map_row.append(
+            InlineKeyboardButton(text=translator.t("feat_map"), callback_data=encode("turn", "map"))
+        )
+    if map_row:
+        rows.append(map_row)
+    details_row: list[InlineKeyboardButton] = []
+    if show_details:
+        details_row.append(
+            InlineKeyboardButton(
+                text=translator.t("btn_details"), callback_data=encode("turn", "details")
+            )
+        )
+    if details_row:
+        rows.append(details_row)
     rows.append(
         [
             InlineKeyboardButton(
@@ -334,7 +362,17 @@ async def _deliver(
                 if result.error is not None:
                     outcome = "error"
                 if not result.finished:
-                    reply_markup = turn_keyboard(translator)
+                    hero_state = state_from_json(result.story.state_json)
+                    show_details = (
+                        has_state(hero_state)
+                        or result.story.survival
+                        or result.story.inventory
+                        or result.story.abilities
+                        or result.story.map
+                    )
+                    reply_markup = turn_keyboard(
+                        translator, show_map=result.story.map, show_details=show_details
+                    )
                 if result.error is not None:
                     if result.error == DAILY_BUDGET_EXCEEDED_MESSAGE:
                         footer = translator.t("daily_budget_exhausted")
@@ -954,6 +992,104 @@ async def on_codex(
     await target.answer(render_codex(_codex_labels(translator), story))
 
 
+@router.callback_query(F.data == encode("turn", "details"))
+async def on_details(
+    callback: CallbackQuery, translator: Translator, user: User, repository: Repository
+) -> None:
+    await callback.answer()
+    target = _message_of(callback)
+    if target is None:
+        return
+    story = await repository.get_active_story(user.user_id)
+    if story is None:
+        await target.answer(translator.t("no_active_story"))
+        return
+    # Show full hero state
+    state = state_from_json(story.state_json)
+    lines: list[str] = []
+    if state.health is not None:
+        lines.append(f"{translator.t('codex_health')}: {state.health}")
+    if state.location:
+        lines.append(f"{translator.t('codex_location')}: {state.location}")
+    if state.inventory:
+        items = ", ".join(state.inventory)
+        lines.append(f"{translator.t('codex_inventory')}: {items}")
+    if state.abilities:
+        abilities = ", ".join(state.abilities)
+        lines.append(translator.t("codex_abilities", abilities=abilities))
+    if state.companions:
+        comps = ", ".join(state.companions)
+        lines.append(f"{translator.t('codex_companions')}: {comps}")
+    if state.map:
+        lines.append(translator.t("codex_map", map=state.map))
+    await target.answer("\n".join(lines) if lines else translator.t("codex_empty"))
+
+
+@router.callback_query(F.data == encode("turn", "map"))
+async def on_map(
+    callback: CallbackQuery,
+    translator: Translator,
+    user: User,
+    repository: Repository,
+    engine: StoryEngine,
+    session: PlaySession,
+) -> None:
+    await callback.answer()
+    target = _message_of(callback)
+    if target is None:
+        return
+    if session.busy:
+        await target.answer(translator.t("still_writing"))
+        return
+    response: str
+    async with session.exclusive():
+        story = await repository.get_active_story(user.user_id)
+        if story is None:
+            response = translator.t("no_active_story")
+        elif not story.map:
+            response = translator.t("feat_map_off")
+        else:
+            state = state_from_json(story.state_json)
+            max_uses, cooldown = _MAP_LIMITS[story.difficulty]
+            if story.map_uses >= max_uses:
+                response = translator.t("map_limit_reached")
+                if state.map:
+                    response = f"{response}\n\n{translator.t('map_description', map=state.map)}"
+            elif (
+                story.map_last_turn is not None
+                and story.turn_count - story.map_last_turn < cooldown
+            ):
+                response = translator.t("map_cooldown")
+                if state.map:
+                    response = f"{response}\n\n{translator.t('map_description', map=state.map)}"
+            else:
+                try:
+                    map_text = await engine.generate_map(
+                        story, preferred=user.preferences.preferred
+                    )
+                except Exception:
+                    logger.warning(
+                        "map generation failed",
+                        extra={"event": "map_error", "user_id": user.user_id},
+                        exc_info=True,
+                    )
+                    response = translator.t("error_generic")
+                else:
+                    if not map_text:
+                        response = translator.t("error_generic")
+                    else:
+                        updated_state = state.model_copy(update={"map": map_text})
+                        await repository.update_map_state(
+                            story.id,
+                            state_json=state_to_json(updated_state),
+                            map_uses=story.map_uses + 1,
+                            map_last_turn=story.turn_count,
+                            updated_at=utc_now(),
+                        )
+                        response = translator.t("map_description", map=map_text)
+    await target.answer(response)
+
+
 @router.message(Command("codex"))
 async def cmd_codex(
     message: Message,
@@ -985,6 +1121,8 @@ def _codex_labels(translator: Translator) -> dict[str, str]:
         "location": translator.t("codex_location"),
         "inventory": translator.t("codex_inventory"),
         "companions": translator.t("codex_companions"),
+        "abilities": translator.t("feat_abilities"),
+        "map": translator.t("feat_map"),
     }
 
 

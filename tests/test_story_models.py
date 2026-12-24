@@ -23,7 +23,9 @@ def test_section_length_ranges() -> None:
     assert SectionLength.SHORT.word_range == (120, 220)
     assert SectionLength.BALANCED.word_range == (220, 350)
     assert SectionLength.LONG.word_range == (350, 500)
+    assert SectionLength.FLASH.word_range == (40, 120)
     assert SectionLength.SHORT.prompt_hint == "120-220 words"
+    assert SectionLength.FLASH.prompt_hint == "40-120 words"
 
 
 def test_story_status_finished() -> None:

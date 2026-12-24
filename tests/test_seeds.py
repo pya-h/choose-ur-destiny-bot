@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -16,10 +17,12 @@ from destinies.bot.routers.onboarding import on_language, start
 from destinies.bot.routers.story_setup import (
     NewStory,
     _seed_from_data,  # pyright: ignore[reportPrivateUsage]
+    on_features_continue,
     on_random_command,
 )
 from destinies.bot.session import PlaySession
 from destinies.db.repository import Repository
+from destinies.story.genres import all_genres
 from destinies.story.models import (
     POV,
     Difficulty,
@@ -33,6 +36,7 @@ from destinies.story.seeds import (
     MAX_START_PAYLOAD,
     SEED_PREFIX,
     SeedSetup,
+    _legacy_seed_code,  # pyright: ignore[reportPrivateUsage]
     make_seed_setup,
     resolve_seed,
     seed_code,
@@ -59,6 +63,10 @@ def _setup(
     difficulty: Difficulty = Difficulty.BRUTAL,
     section_length: SectionLength = SectionLength.LONG,
     fate_dice: bool = True,
+    survival: bool = False,
+    inventory: bool = False,
+    abilities: bool = False,
+    map: bool = False,
 ) -> SeedSetup:
     return make_seed_setup(
         genre=genre,
@@ -69,6 +77,10 @@ def _setup(
         difficulty=difficulty,
         section_length=section_length,
         fate_dice=fate_dice,
+        survival=survival,
+        inventory=inventory,
+        abilities=abilities,
+        map=map,
     )
 
 
@@ -113,6 +125,24 @@ async def test_encode_decode_round_trip_for_builtin_and_custom_setups(
     assert seed_code(builtin) != seed_code(replace(builtin, fate_dice=False))
     assert seed_code(builtin) != seed_code(replace(builtin, premise=RANDOM_PREMISES[1]))
     assert seed_code(builtin) != seed_code(replace(builtin, genre="horror"))
+    assert len({seed_code(replace(builtin, genre=genre.value)) for genre in all_genres()}) == len(
+        all_genres()
+    )
+    assert len({seed_code(replace(builtin, tone=tone)) for tone in Tone}) == len(Tone)
+
+    feature_codes = {
+        seed_code(
+            replace(
+                builtin,
+                survival=bool(mask & 8),
+                inventory=bool(mask & 4),
+                abilities=bool(mask & 2),
+                map=bool(mask & 1),
+            )
+        )
+        for mask in range(16)
+    }
+    assert len(feature_codes) == 16
 
     for setup in (builtin, custom):
         payload = start_payload(setup)
@@ -180,13 +210,41 @@ async def test_invalid_or_tampered_codes_are_rejected(repository: Repository) ->
     )
 
 
+async def test_legacy_seed_payloads_remain_resolvable(repository: Repository) -> None:
+    setup = _setup(premise=RANDOM_PREMISES[0], tone=Tone.MYSTERIOUS)
+    code = _legacy_seed_code(setup)
+    assert code is not None
+    legacy_json = json.dumps(
+        {
+            "genre": setup.genre,
+            "premise": setup.premise,
+            "protagonist": setup.protagonist,
+            "pov": setup.pov.value,
+            "tone": setup.tone.value,
+            "difficulty": setup.difficulty.value,
+            "section_length": setup.section_length.value,
+            "fate_dice": setup.fate_dice,
+        },
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    await repository.save_seed_code(code, legacy_json, created_at=NOW)
+
+    assert await resolve_seed(repository, f"{SEED_PREFIX}{code}") == setup
+
+
 async def test_confirm_card_shows_a_link_that_resolves_to_the_same_setup(
     repository: Repository,
 ) -> None:
     state = _state()
     message, sent = make_message()
 
-    await on_random_command(message, TR, state, repository=repository, bot_username="destinies_bot")
+    await on_random_command(
+        message, _user(), TR, state, repository=repository, bot_username="destinies_bot"
+    )
+    continue_callback, _ = make_callback(encode("feat_continue"), message=message)
+    await on_features_continue(continue_callback, TR, state, repository)
 
     data = await state.get_data()
     setup = _seed_from_data(data)

@@ -86,7 +86,12 @@ async def on_menu(
         await open_new_story(target, user, translator, state, bot_username=bot_username)
     elif parsed.part == "random":
         await open_random_story(
-            target, translator, state, repository=repository, bot_username=bot_username
+            target,
+            translator,
+            state,
+            preferences=user.preferences,
+            repository=repository,
+            bot_username=bot_username,
         )
     elif parsed.part == "help":
         await target.answer(translator.t("help_text"), reply_markup=back_to_menu(translator))

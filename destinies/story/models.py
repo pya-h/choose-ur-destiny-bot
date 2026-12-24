@@ -44,20 +44,18 @@ class POV(StrEnum):
 
 
 class Tone(StrEnum):
-	BALANCED = "balanced"
-	CINEMATIC = "cinematic"
-	DARK = "dark"
-	LIGHT = "light"
-	MYSTERIOUS = "mysterious"
-	EPIC = "epic"
-	FRIENDLY = "friendly"
-	CONVERSATIONAL = "conversational"
-	LITERARY = "literary"
-	ROMANTIC = "romantic"
-	SATIRICAL = "satirical"
-	SURREAL = "surreal"
-
-
+    BALANCED = "balanced"
+    CINEMATIC = "cinematic"
+    DARK = "dark"
+    LIGHT = "light"
+    MYSTERIOUS = "mysterious"
+    EPIC = "epic"
+    FRIENDLY = "friendly"
+    CONVERSATIONAL = "conversational"
+    LITERARY = "literary"
+    ROMANTIC = "romantic"
+    SATIRICAL = "satirical"
+    SURREAL = "surreal"
 
 
 class Difficulty(StrEnum):
@@ -70,6 +68,7 @@ class SectionLength(StrEnum):
     SHORT = "short"
     BALANCED = "balanced"
     LONG = "long"
+    FLASH = "flash"
 
     @property
     def word_range(self) -> tuple[int, int]:
@@ -85,6 +84,7 @@ _WORD_RANGES: Mapping[SectionLength, tuple[int, int]] = {
     SectionLength.SHORT: (120, 220),
     SectionLength.BALANCED: (220, 350),
     SectionLength.LONG: (350, 500),
+    SectionLength.FLASH: (40, 120),
 }
 
 
@@ -146,6 +146,10 @@ class UserPreferences:
     tone: Tone = Tone.BALANCED
     difficulty: Difficulty = Difficulty.BALANCED
     section_length: SectionLength = SectionLength.SHORT
+    survival: bool = False
+    inventory: bool = False
+    abilities: bool = False
+    map: bool = False
     preferred_provider: str | None = None
     preferred_model: str | None = None
     stream_mode: StreamMode = StreamMode.LIVE
@@ -189,6 +193,10 @@ class StorySetup:
     difficulty: Difficulty
     section_length: SectionLength
     fate_dice: bool = False
+    survival: bool = False
+    inventory: bool = False
+    abilities: bool = False
+    map: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -217,6 +225,12 @@ class Story:
     state_json: str = "{}"
     parent_story_id: str | None = None
     forked_at_seq: int | None = None
+    survival: bool = False
+    inventory: bool = False
+    abilities: bool = False
+    map: bool = False
+    map_uses: int = 0
+    map_last_turn: int | None = None
 
 
 @dataclass(frozen=True, slots=True)

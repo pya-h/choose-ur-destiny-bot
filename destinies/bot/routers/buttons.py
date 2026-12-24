@@ -38,7 +38,12 @@ async def on_button(
             )
         case ButtonAction.RANDOM:
             await story_setup.open_random_story(
-                message, translator, state, repository=repository, bot_username=bot_username
+                message,
+                translator,
+                state,
+                preferences=user.preferences,
+                repository=repository,
+                bot_username=bot_username,
             )
         case ButtonAction.CONTINUE:
             await state.clear()

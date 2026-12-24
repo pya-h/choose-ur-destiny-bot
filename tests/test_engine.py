@@ -165,6 +165,66 @@ async def test_opening_persists_one_narrator_row(repository: Repository) -> None
     assert turns[0].meta_json is not None
 
 
+async def test_gameplay_flags_enforce_state_limits_and_health_game_over(
+    repository: Repository,
+) -> None:
+    setup = replace(_setup(), survival=True, inventory=True, abilities=True, map=True)
+    section = _section(
+        "Mara reaches the end of the pier.",
+        hero_state={
+            "health": 0,
+            "location": "End of the pier",
+            "inventory": [f"item {index}" for index in range(10)],
+            "abilities": ["echo sense", "keen hearing", "third ability"],
+            "map": "model supplied map",
+        },
+    )
+    engine, _client = _engine(repository, section)
+
+    result = await engine.start_story(setup)
+
+    assert result.story.status is StoryStatus.GAME_OVER
+    assert result.meta.status.value == "game_over"
+    state = json.loads(result.story.state_json)
+    assert state["health"] == 0
+    assert len(state["inventory"]) == 8
+    assert state["abilities"] == ["echo sense", "keen hearing"]
+    assert "map" not in state
+    assert result.story.map is True
+
+
+async def test_disabled_gameplay_state_is_ignored(repository: Repository) -> None:
+    engine, _client = _engine(
+        repository,
+        _section(
+            "Mara walks into the mist.",
+            hero_state={
+                "health": 0,
+                "inventory": ["forged item"],
+                "abilities": ["forged ability"],
+                "location": "Old Harbour",
+            },
+        ),
+    )
+
+    result = await engine.start_story(_setup())
+
+    assert result.story.status is StoryStatus.ACTIVE
+    assert json.loads(result.story.state_json) == {"location": "Old Harbour"}
+
+
+async def test_map_generation_returns_bounded_plain_text(repository: Repository) -> None:
+    raw_map = "```text\n" + "\n".join("x" * 40 for _ in range(14)) + "\n```"
+    engine, _client = _engine(repository, _section("Mara enters the old harbour."), raw_map)
+    opening = await engine.start_story(replace(_setup(), map=True))
+
+    map_text = await engine.generate_map(opening.story)
+
+    assert len(map_text.splitlines()) == 12
+    assert all(len(line) == 32 for line in map_text.splitlines())
+    assert "```" not in map_text
+
+
 async def test_status_events_are_forwarded_but_never_saved_as_prose(
     repository: Repository,
 ) -> None:
@@ -733,7 +793,7 @@ async def test_hero_state_merges_feeds_prompts_and_survives_undo(
             hero_state={"location": "Pier"},
         ),
     )
-    opening = await engine.start_story(_setup())
+    opening = await engine.start_story(replace(_setup(), survival=True, inventory=True))
 
     assert opening.persisted is True
     assert opening.state_changed is True
@@ -760,6 +820,8 @@ async def test_hero_state_merges_feeds_prompts_and_survives_undo(
         "location": "Old Harbour",
         "inventory": ["brass key", "lantern"],
         "companions": [],
+        "abilities": [],
+        "map": None,
     }
 
     third = await engine.take_action(second.story, "I open the door.")
@@ -777,13 +839,40 @@ async def test_hero_state_merges_feeds_prompts_and_survives_undo(
     assert stored.state_json == restored.state_json
 
 
+async def test_undo_clamps_map_cooldown_to_the_restored_turn(repository: Repository) -> None:
+    engine, _client = _engine(
+        repository,
+        _section("Opening."),
+        _section("First action."),
+        _section("Second action."),
+    )
+    opening = await engine.start_story(replace(_setup(), map=True))
+    first_action = await engine.take_action(opening.story, "I look around.")
+    second_action = await engine.take_action(first_action.story, "I open the door.")
+    await repository.update_map_state(
+        second_action.story.id,
+        state_json='{"map":"cached"}',
+        map_uses=1,
+        map_last_turn=second_action.story.turn_count,
+        updated_at=NOW,
+    )
+    stored = await repository.get_story(1, second_action.story.id)
+    assert stored is not None
+
+    restored = await engine.undo(stored)
+
+    assert restored.turn_count == first_action.story.turn_count
+    assert restored.map_uses == 1
+    assert restored.map_last_turn == restored.turn_count
+
+
 async def test_unchanged_state_is_not_reported_as_changed(repository: Repository) -> None:
     engine, _ = _engine(
         repository,
         _section("Rain fell.", hero_state={"health": 80}),
         _section("The door opened."),
     )
-    opening = await engine.start_story(_setup())
+    opening = await engine.start_story(replace(_setup(), survival=True))
     second = await engine.take_action(opening.story, "I open the door.")
 
     assert second.state_changed is False

@@ -181,6 +181,35 @@ def test_system_prompt_teaches_novel_craft_and_realistic_time_flow() -> None:
     assert "نثر طبیعی" in system
 
 
+def test_gameplay_prompt_rules_follow_the_story_flags() -> None:
+    from dataclasses import replace
+
+    enabled = replace(
+        STORY,
+        survival=True,
+        inventory=True,
+        abilities=True,
+        map=True,
+        turn_count=0,
+    )
+    opening = build_opening_messages(enabled)[0].content
+
+    assert "At 0 health, set status to 'game_over'" in opening
+    assert "maximum of 5 items" in opening
+    assert "Establish one or two fitting narrative abilities in the opening" in opening
+    assert "Map is ON" in opening
+
+    continuing = build_turn_messages(replace(enabled, turn_count=2), (), "Continue.")[0].content
+    assert "Preserve the established abilities" in continuing
+    assert "Health is OFF" not in continuing
+
+    disabled = build_opening_messages(STORY)[0].content
+    assert "Survival/health is OFF" in disabled
+    assert "Inventory is OFF" in disabled
+    assert "Abilities are OFF" in disabled
+    assert "Map is OFF" in disabled
+
+
 def test_turn_prompt_asks_for_immediate_consequences_and_slow_pacing() -> None:
     messages = build_turn_messages(STORY, (), "I open the door.")
     guidance = messages[-1].content

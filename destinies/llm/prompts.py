@@ -19,7 +19,7 @@ from destinies.story.models import (
     Turn,
     TurnKind,
 )
-from destinies.story.state import compact_state_line, has_state, state_from_json
+from destinies.story.state import compact_state_line, has_state, inventory_capacity, state_from_json
 from destinies.story.text import MAX_TITLE_LENGTH, clean_user_text
 
 _PROMPT_HINTS: Mapping[POV, str] = {
@@ -114,8 +114,10 @@ _META_CONTRACT = "\n".join(
         '- "reason": a short player-facing note for invalid, ended or game_over; null otherwise.',
         '- "fate": leave null; the game records the roll itself.',
         '- "state": optional object for the hero\'s status, updating only fields that changed: '
-        '{"health":72,"location":"Old Harbour","inventory":["brass key"],"companions":["Mara"]}. '
-        "health is 0-100 and inventory holds at most 8 items.",
+        '{"health":72,"location":"Old Harbour","inventory":["brass key"],'
+        '"companions":["Mara"],"abilities":["echo sense"]}. '
+        "Health is 0-100. Inventory and ability rules come from the gameplay systems block. "
+        "The bot creates and stores map text separately; do not include a map field.",
         "The JSON must be a single object with double quotes and no trailing commas.",
     )
 )
@@ -228,6 +230,7 @@ def _system_prompt(story: Story) -> str:
                     f"Write {low}-{high} words per section, ending on a decision point.",
                 )
             ),
+            _gameplay_guidance(story),
             "\n".join(
                 (
                     "CRAFT — how to make each section read like a real novel:",
@@ -298,6 +301,56 @@ def _system_prompt(story: Story) -> str:
             _META_CONTRACT,
         )
     )
+
+
+def _gameplay_guidance(story: Story) -> str:
+    rules = ["GAMEPLAY SYSTEMS — enabled systems are permissions, not required plot beats."]
+    if story.survival:
+        rules.extend(
+            (
+                "- Survival/health is ON. Start at 100 health, keep it between 0 and 100, "
+                "and change it only when the scene gives a clear cause. At 0 health, set "
+                "status to 'game_over' in this response on every difficulty.",
+            )
+        )
+    else:
+        rules.append(
+            "- Survival/health is OFF. Do not introduce health values or end the story "
+            "because of a health score."
+        )
+    if story.inventory:
+        rules.append(
+            f"- Inventory is ON, with a maximum of {inventory_capacity(story.difficulty)} "
+            "items. Add an item only after the player explicitly takes an accessible item; "
+            "remove it only when it is lost or taken in the scene. Never silently replace items."
+        )
+    else:
+        rules.append(
+            "- Inventory is OFF. Do not introduce inventory tracking or add items to state."
+        )
+    if story.abilities:
+        if story.turn_count == 0:
+            rules.append(
+                "- Abilities are ON. Establish one or two fitting narrative abilities in "
+                "the opening, record their names in state, and show their limits or costs "
+                "through the fiction."
+            )
+        else:
+            rules.append(
+                "- Abilities are ON. Preserve the established abilities. Add one only when "
+                "the player earns or explicitly chooses it; keep at most two, and show "
+                "their limits or costs through the fiction."
+            )
+    else:
+        rules.append("- Abilities are OFF. Do not grant or track special abilities.")
+    if story.map:
+        rules.append(
+            "- Map is ON. Keep places and travel consistent. The bot creates maps only "
+            "when the player asks; do not write map text in the meta state."
+        )
+    else:
+        rules.append("- Map is OFF. Do not create or track a map.")
+    return "\n".join(rules)
 
 
 def _facts_lines(story: Story) -> tuple[str, ...]:

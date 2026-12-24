@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime
 
 import pytest
@@ -51,7 +52,13 @@ async def test_branch_copies_turns_up_to_a_section_boundary(
     later = datetime(2026, 1, 2, 12, tzinfo=UTC)
     monkeypatch.setattr("destinies.story.branch.utc_now", lambda: later)
     await repository.upsert_user(1, "p", "P", NOW)
-    story = _story()
+    story = replace(
+        _story(),
+        map=True,
+        map_uses=2,
+        map_last_turn=2,
+        state_json='{"map":"@---*"}',
+    )
     await repository.create_story(story)
     await repository.append_turn(story.id, 1, TurnKind.OPENING, "Opening words.", None, NOW)
     await repository.append_turn(story.id, 2, TurnKind.ACTION, "I listen.", None, NOW)
@@ -65,6 +72,9 @@ async def test_branch_copies_turns_up_to_a_section_boundary(
     assert branch.parent_story_id == story.id
     assert branch.forked_at_seq == 3
     assert branch.status is StoryStatus.ACTIVE
+    assert branch.map is True
+    assert branch.map_uses == 0
+    assert branch.map_last_turn is None
     assert branch.synopsis == "A wake."
     assert branch.created_at == later
     assert branch.updated_at == later

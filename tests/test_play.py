@@ -6,7 +6,9 @@ import logging
 from collections.abc import AsyncGenerator
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import cast
+from unittest.mock import AsyncMock
 
 import pytest
 from aiogram import Bot
@@ -182,6 +184,65 @@ async def test_deliver_streams_and_renders_answering_model(monkeypatch: pytest.M
     assert transport.edits[-1] == expected[-1]
     assert transport.reply_markups[-1] is not None
     assert not any("What do you do?" in item["text"] for item in sent)
+
+
+async def test_map_button_generates_once_then_shows_cached_map(repository: Repository) -> None:
+    await repository.upsert_user(1, "p", "P", NOW)
+    story = replace(_story(), map=True)
+    await repository.create_story(story)
+    engine = SimpleNamespace(generate_map=AsyncMock(return_value="@---*"))
+    user = _user()
+    session = PlaySession()
+    message, sent = make_message()
+    first, _ = make_callback(encode("turn", "map"), message=message, user_id=1)
+
+    await play.on_map(first, TR, user, repository, cast("StoryEngine", engine), session)
+
+    saved = await repository.get_story(1, story.id)
+    assert saved is not None
+    assert saved.map_uses == 1
+    assert saved.map_last_turn == story.turn_count
+    assert json.loads(saved.state_json)["map"] == "@---*"
+    assert "@---*" in str(sent[-1]["text"])
+
+    second, _ = make_callback(encode("turn", "map"), message=message, user_id=1)
+    await play.on_map(second, TR, user, repository, cast("StoryEngine", engine), session)
+
+    engine.generate_map.assert_awaited_once()
+    assert TR.t("map_cooldown") in str(sent[-1]["text"])
+    assert "@---*" in str(sent[-1]["text"])
+
+
+@pytest.mark.parametrize(
+    ("difficulty", "max_uses"),
+    [
+        (Difficulty.GENTLE, 5),
+        (Difficulty.BALANCED, 3),
+        (Difficulty.BRUTAL, 2),
+    ],
+)
+async def test_map_limit_is_per_story_and_returns_the_cached_map(
+    repository: Repository, difficulty: Difficulty, max_uses: int
+) -> None:
+    await repository.upsert_user(1, "p", "P", NOW)
+    story = replace(
+        _story(),
+        difficulty=difficulty,
+        map=True,
+        map_uses=max_uses,
+        map_last_turn=0,
+        state_json='{"map":"cached map"}',
+    )
+    await repository.create_story(story)
+    engine = SimpleNamespace(generate_map=AsyncMock(return_value="must not be used"))
+    message, sent = make_message()
+    callback, _ = make_callback(encode("turn", "map"), message=message, user_id=1)
+
+    await play.on_map(callback, TR, _user(), repository, cast("StoryEngine", engine), PlaySession())
+
+    engine.generate_map.assert_not_awaited()
+    assert TR.t("map_limit_reached") in str(sent[-1]["text"])
+    assert "cached map" in str(sent[-1]["text"])
 
 
 async def test_deliver_finished_sends_the_local_ending_card(

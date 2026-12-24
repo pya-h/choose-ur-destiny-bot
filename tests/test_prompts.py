@@ -149,3 +149,44 @@ def test_max_tokens_adds_the_reasoning_reserve() -> None:
 
     plain = max_tokens_for(SectionLength.SHORT, 600)
     assert max_tokens_for(SectionLength.SHORT, 600, reasoning_reserve_tokens=1_024) == plain + 1_024
+
+
+def test_every_tone_has_a_distinct_hint_in_the_system_prompt() -> None:
+    from dataclasses import replace
+
+    hints: list[str] = []
+    for tone in Tone:
+        story = replace(STORY, tone=tone)
+        system = build_opening_messages(story)[0].content
+        line = next(line for line in system.splitlines() if line.startswith("Tone: "))
+        hints.append(line)
+    assert len(Tone) == 12
+    assert len(set(hints)) == len(Tone)
+    friendly = build_opening_messages(replace(STORY, tone=Tone.FRIENDLY))[0].content
+    assert "warm, kind and approachable" in friendly
+    conversational = build_opening_messages(replace(STORY, tone=Tone.CONVERSATIONAL))[0].content
+    assert "natural, easygoing everyday speech" in conversational
+
+
+def test_system_prompt_teaches_novel_craft_and_realistic_time_flow() -> None:
+    system = build_opening_messages(STORY)[0].content
+
+    assert "CRAFT" in system
+    assert "Show, don't tell" in system
+    assert "sensory" in system
+    assert "PACING AND REALISTIC TIME FLOW" in system
+    assert "one scene" in system
+    assert "Never fast-forward" in system
+    assert "فارسی" in system
+    assert "نثر طبیعی" in system
+
+
+def test_turn_prompt_asks_for_immediate_consequences_and_slow_pacing() -> None:
+    messages = build_turn_messages(STORY, (), "I open the door.")
+    guidance = messages[-1].content
+
+    assert "exact moment" in guidance
+    assert "immediate consequences" in guidance
+    assert "natural human pace" in guidance
+    assert "Do not skip long stretches of time" in guidance
+    assert "Do not resolve more than one" in guidance

@@ -50,6 +50,12 @@ class Tone(StrEnum):
     LIGHT = "light"
     MYSTERIOUS = "mysterious"
     EPIC = "epic"
+    FRIENDLY = "friendly"
+    CONVERSATIONAL = "conversational"
+    LITERARY = "literary"
+    ROMANTIC = "romantic"
+    SATIRICAL = "satirical"
+    SURREAL = "surreal"
 
 
 class Difficulty(StrEnum):

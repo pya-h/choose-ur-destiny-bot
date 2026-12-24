@@ -66,5 +66,11 @@ def test_enum_values_match_schema() -> None:
         "light",
         "mysterious",
         "epic",
+        "friendly",
+        "conversational",
+        "literary",
+        "romantic",
+        "satirical",
+        "surreal",
     ]
     assert [difficulty.value for difficulty in Difficulty] == ["gentle", "balanced", "brutal"]

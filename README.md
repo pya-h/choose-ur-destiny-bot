@@ -7,11 +7,11 @@ actions, one short section at a time.
 
 **Live version:** <https://t.me/choose_ur_destiny_bot>
 
-**Status: v0.2 complete.** Phases 0-14 and the v0.2 improvements (streaming modes,
+**Status: v0.2 complete.** Phases 0-14, the v0.2 improvements (streaming modes,
 reply keyboard, free-model catalog, PDF/EPUB layout, random setup and the
-creative features) are implemented and covered by offline tests and a
-temp-DB smoke run. Live Telegram client and Docker image smoke checks still
-need a real bot token and registry access.
+creative features), and the concurrency/rate-limit hardening are implemented
+and covered by offline tests and temp-DB smoke runs. Live Telegram client and
+Docker image smoke checks still need a real bot token and registry access.
 
 ## Requirements
 
@@ -37,6 +37,10 @@ need a real bot token and registry access.
   unavailable), plus **Off** (final text only). Typing indicator in every mode.
   Native draft Stop and `/stop` cancel an active generation without saving partial
   text.
+- Bounded, fair turns: queued generations and provider rate-limit waits show a
+  localized waiting/retry status; waits are capped by
+  `LLM_MAX_QUEUE_WAIT_SECONDS`, and a stalled provider cannot hold a session
+  beyond `TURN_TIMEOUT_SECONDS`.
 - State-synced persistent reply keyboard (menu / playing / finished shortcuts);
   in-story inline controls stay on the section: Recap, Undo, Retry, Suggest,
   Surprise, Codex, End story.
@@ -125,18 +129,18 @@ important ones; `.env.example` documents every variable:
 | `*_MODELS` | per provider | Comma-separated model list for that provider |
 | `DATABASE_PATH` | `data/destinies.db` | SQLite file (created on first run) |
 | `LOG_LEVEL` / `LOG_FORMAT` | `INFO` / `console` | `json` for production |
-| `MAX_CONCURRENT_GENERATIONS` | `4` | Global generation semaphore |
-| `PER_USER_COOLDOWN_SECONDS` | `2` | Minimum delay between a user's actions |
-| `TURN_TIMEOUT_SECONDS` | `60` | Absolute turn deadline; expiry leaves the story unchanged |
+| `MAX_CONCURRENT_GENERATIONS` | `4` | Global concurrent stream slots; extra turns wait fairly and show a waiting status |
+| `PER_USER_COOLDOWN_SECONDS` | `2` | Minimum delay between a user's actions (checked under the per-user lock) |
+| `TURN_TIMEOUT_SECONDS` | `60` | Absolute turn deadline; expiry stops the turn and leaves the story unchanged |
 | `DAILY_REQUEST_BUDGET` | `0` | Optional cap on accepted LLM requests per UTC day; 0 = off |
 | `CONTEXT_TURNS` | `8` | Recent turns sent verbatim to the model |
 | `MAX_OUTPUT_TOKENS` | `600` | Output reservation per turn |
 | `STREAM_SENTENCES` | `2` | Complete sentences per stream update |
 | `STREAM_MIN_INTERVAL_SECONDS` / `STREAM_MAX_INTERVAL_SECONDS` | `1.0` / `3.0` | Minimum and forced update intervals |
-| `LLM_MAX_ATTEMPTS` / `LLM_*_TIMEOUT_SECONDS` | see `.env.example` | Retries, backoff and timeouts |
-| `LLM_MAX_QUEUE_WAIT_SECONDS` / `LLM_RATE_LIMIT_RETRIES` | `30` / `2` | Rate-limit wait budget and per-attempt 429 retries |
-| `HEALTH_CACHE_SECONDS` / `HEALTH_PROBE_TIMEOUT_SECONDS` | `600` / `10` | Background health probe interval/cache and probe timeout |
-| `HEALTH_UNREACHABLE_COOLDOWN_SECONDS` | `20` | How long timeout/5xx providers are skipped before retrying |
+| `LLM_MAX_ATTEMPTS` / `LLM_*_TIMEOUT_SECONDS` | see `.env.example` | Retries, backoff, first-token/idle-stream and outer provider timeouts |
+| `LLM_MAX_QUEUE_WAIT_SECONDS` / `LLM_RATE_LIMIT_RETRIES` | `30` / `2` | Bounded rate-limit wait budget and per-attempt 429 retries |
+| `HEALTH_CACHE_SECONDS` / `HEALTH_PROBE_TIMEOUT_SECONDS` | `600` / `10` | Background health refresh interval/cache and probe timeout |
+| `HEALTH_UNREACHABLE_COOLDOWN_SECONDS` | `20` | How long timeout/5xx provider pairs are skipped before retrying |
 | `DROP_PENDING_UPDATES` | `false` | Drop queued updates on startup |
 | `LLM_EXTRA_BODY_JSON` / `LLM_LIMITS_JSON` | empty | Per-provider request fields / limits overrides |
 
@@ -163,6 +167,13 @@ room for their hidden reasoning, and Groq's gpt-oss is asked for low effort.
 `Auto` walks the provider order on 429/5xx/timeout and records which model
 answered. A pinned model in Settings is tried first, then the chain once; the
 pinned preference is never silently changed.
+
+On a 429 the router first tries another usable provider. If none is available
+it waits for `retry_after` within the bounded wait budget and retry count, and
+shows a localized waiting status in the preview instead of failing the turn
+immediately. Timeout, 5xx and stream failures put that provider pair into a
+short unreachable cooldown; a 401/403 disables it until restart. Waiting/retry
+statuses are never added to the story text or saved turn.
 
 ## Languages
 
@@ -194,8 +205,12 @@ Settings → Streaming chooses how narration is delivered:
 
 Both Live and Edit flush after two new complete sentences (and at least one
 second), force a flush after three seconds, and share a one-second per-chat
-pacer; a typing indicator stays alive. `/stop` and End story cancel an active
-generation, including Edit/Off; a cancelled generation is not persisted.
+pacer; a typing indicator stays alive. Queue, capacity, rate-limit and retry
+notices use the same preview and pacer without entering the prose buffer or
+saved turn. If a turn exceeds `TURN_TIMEOUT_SECONDS`, the preview gets a
+localized timeout footer and the story is left unchanged. `/stop` and End story
+cancel an active generation, including Edit/Off, queue waits and Suggest/
+Surprise waits; a cancelled generation is not persisted.
 
 ## Development
 
@@ -270,7 +285,13 @@ To restore, stop the bot and replace `data/destinies.db` (and remove any
   reduce, not eliminate, that. The bot is a creative toy, not a reliable
   narrator.
 - Story quality depends on the model; free tiers have rate limits and outages.
-  The bot falls back between providers and keeps stories resumable.
+  The bot waits fairly within configurable bounds, falls back between providers
+  and keeps stories resumable.
+- **Run one bot process per token.** Per-user locks, session/keyboard state,
+  cooldowns and rate-limit counters live in memory, so multiple replicas or
+  workers against the same bot are unsupported. Duplicate Telegram updates are
+  claimed in SQLite for idempotent redelivery, not for multi-process
+  single-flight.
 - Telegram messages are plain text; fonts and typography only apply to exported
   PDF/EPUB, the cover card and quote cards. Native Live drafts work only in
   private chats; groups use Edit.

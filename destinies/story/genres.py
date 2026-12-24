@@ -23,6 +23,12 @@ class Genre(StrEnum):
     SUPERNATURAL = "supernatural"
     COMEDY = "comedy"
     LITERARY = "literary"
+    THRILLER = "thriller"
+    DYSTOPIAN = "dystopian"
+    SLICE_OF_LIFE = "slice_of_life"
+    FAIRY_TALE = "fairy_tale"
+    STEAMPUNK = "steampunk"
+    POST_APOCALYPTIC = "post_apocalyptic"
 
     @property
     def prompt_hint(self) -> str:
@@ -45,6 +51,12 @@ _PROMPT_HINTS: Mapping[Genre, str] = {
     Genre.SUPERNATURAL: "ghosts, curses and forces beyond the ordinary",
     Genre.COMEDY: "warm humour, wit and careful comic timing",
     Genre.LITERARY: "quiet, character-driven realism with lyrical prose",
+    Genre.THRILLER: "mounting suspense, urgent stakes and twists that feel earned",
+    Genre.DYSTOPIAN: "a repressive future society and the cost of resisting it",
+    Genre.SLICE_OF_LIFE: "ordinary days, small choices and quiet human connections",
+    Genre.FAIRY_TALE: "timeless wonder, moral tests and enchanted logic with a fresh edge",
+    Genre.STEAMPUNK: "brass gears, airships and industrial magic in an alternate age",
+    Genre.POST_APOCALYPTIC: "survival, scavenging and rebuilding after a fallen world",
 }
 
 _DISPLAY_NAMES: Mapping[Language, Mapping[Genre, str]] = {
@@ -61,6 +73,12 @@ _DISPLAY_NAMES: Mapping[Language, Mapping[Genre, str]] = {
         Genre.SUPERNATURAL: "Supernatural",
         Genre.COMEDY: "Comedy",
         Genre.LITERARY: "Literary",
+        Genre.THRILLER: "Thriller",
+        Genre.DYSTOPIAN: "Dystopian",
+        Genre.SLICE_OF_LIFE: "Slice of life",
+        Genre.FAIRY_TALE: "Fairy tale",
+        Genre.STEAMPUNK: "Steampunk",
+        Genre.POST_APOCALYPTIC: "Post-apocalyptic",
     },
     Language.FA: {
         Genre.FANTASY: "فانتزی",
@@ -75,6 +93,12 @@ _DISPLAY_NAMES: Mapping[Language, Mapping[Genre, str]] = {
         Genre.SUPERNATURAL: "ماوراء طبیعی",
         Genre.COMEDY: "کمدی",
         Genre.LITERARY: "ادبی",
+        Genre.THRILLER: "دلهره‌آور",
+        Genre.DYSTOPIAN: "دیستوپیایی",
+        Genre.SLICE_OF_LIFE: "برشی از زندگی",
+        Genre.FAIRY_TALE: "قصه‌ی پریان",
+        Genre.STEAMPUNK: "استیم‌پانک",
+        Genre.POST_APOCALYPTIC: "آخرالزمانی",
     },
     Language.NL: {
         Genre.FANTASY: "Fantasy",
@@ -89,6 +113,12 @@ _DISPLAY_NAMES: Mapping[Language, Mapping[Genre, str]] = {
         Genre.SUPERNATURAL: "Bovennatuurlijk",
         Genre.COMEDY: "Komedie",
         Genre.LITERARY: "Literair",
+        Genre.THRILLER: "Thriller",
+        Genre.DYSTOPIAN: "Dystopisch",
+        Genre.SLICE_OF_LIFE: "Slice of life",
+        Genre.FAIRY_TALE: "Sprookje",
+        Genre.STEAMPUNK: "Steampunk",
+        Genre.POST_APOCALYPTIC: "Post-apocalyptisch",
     },
     Language.ES: {
         Genre.FANTASY: "Fantasía",
@@ -103,6 +133,12 @@ _DISPLAY_NAMES: Mapping[Language, Mapping[Genre, str]] = {
         Genre.SUPERNATURAL: "Sobrenatural",
         Genre.COMEDY: "Comedia",
         Genre.LITERARY: "Literario",
+        Genre.THRILLER: "Thriller",
+        Genre.DYSTOPIAN: "Distopía",
+        Genre.SLICE_OF_LIFE: "Vida cotidiana",
+        Genre.FAIRY_TALE: "Cuento de hadas",
+        Genre.STEAMPUNK: "Steampunk",
+        Genre.POST_APOCALYPTIC: "Post-apocalíptico",
     },
     Language.DE: {
         Genre.FANTASY: "Fantasy",
@@ -117,6 +153,12 @@ _DISPLAY_NAMES: Mapping[Language, Mapping[Genre, str]] = {
         Genre.SUPERNATURAL: "Übernatürlich",
         Genre.COMEDY: "Komödie",
         Genre.LITERARY: "Literarisch",
+        Genre.THRILLER: "Thriller",
+        Genre.DYSTOPIAN: "Dystopie",
+        Genre.SLICE_OF_LIFE: "Alltagsgeschichte",
+        Genre.FAIRY_TALE: "Märchen",
+        Genre.STEAMPUNK: "Steampunk",
+        Genre.POST_APOCALYPTIC: "Postapokalyptisch",
     },
     Language.FR: {
         Genre.FANTASY: "Fantasy",
@@ -131,6 +173,12 @@ _DISPLAY_NAMES: Mapping[Language, Mapping[Genre, str]] = {
         Genre.SUPERNATURAL: "Surnaturel",
         Genre.COMEDY: "Comédie",
         Genre.LITERARY: "Littéraire",
+        Genre.THRILLER: "Thriller",
+        Genre.DYSTOPIAN: "Dystopie",
+        Genre.SLICE_OF_LIFE: "Tranche de vie",
+        Genre.FAIRY_TALE: "Conte de fées",
+        Genre.STEAMPUNK: "Steampunk",
+        Genre.POST_APOCALYPTIC: "Post-apocalyptique",
     },
 }
 

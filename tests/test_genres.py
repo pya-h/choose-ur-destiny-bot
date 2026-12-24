@@ -9,19 +9,19 @@ from destinies.story.models import Language
 from destinies.story.text import MAX_CUSTOM_GENRE_LENGTH
 
 
-def test_twelve_genres_with_unique_localized_labels() -> None:
+def test_eighteen_genres_with_unique_localized_labels() -> None:
     genres = all_genres()
-    assert len(genres) == 12
+    assert len(genres) == 18
     for language in Language:
         labels = [genre.display_name(language) for genre in genres]
         assert all(labels)
-        assert len(set(labels)) == 12
+        assert len(set(labels)) == 18
         assert genre_label(genres[0].value, language) == labels[0]
 
 
 def test_genre_hints_are_distinct_and_descriptive() -> None:
     hints = [genre.prompt_hint for genre in all_genres()]
-    assert len(set(hints)) == 12
+    assert len(set(hints)) == 18
     assert all(len(hint) > 20 for hint in hints)
 
 

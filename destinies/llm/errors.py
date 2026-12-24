@@ -68,6 +68,13 @@ class AllProvidersFailedError(LlmError):
         super().__init__(f"all providers failed: {detail}")
 
 
+class RateLimitWaitTimeoutError(LlmError):
+    def __init__(self, reason: str, *, wait_seconds: float | None = None) -> None:
+        self.reason = reason
+        self.wait_seconds = wait_seconds
+        super().__init__(reason)
+
+
 DAILY_BUDGET_EXCEEDED_MESSAGE = "daily request budget exhausted"
 
 # surfaced by the bot with its own localized message instead of a generic error

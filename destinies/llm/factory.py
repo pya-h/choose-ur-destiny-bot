@@ -29,6 +29,8 @@ def router_config(settings: Settings) -> RouterConfig:
         max_concurrent=settings.max_concurrent_generations,
         first_token_timeout_seconds=settings.llm_first_token_timeout_seconds,
         stream_idle_timeout_seconds=settings.llm_stream_idle_timeout_seconds,
+        max_rate_limit_retries=settings.llm_rate_limit_retries,
+        max_queue_wait_seconds=settings.llm_max_queue_wait_seconds,
     )
 
 

@@ -25,7 +25,14 @@ from destinies.llm.parser import (
 )
 from destinies.llm.prompts import max_tokens_for
 from destinies.llm.router import LlmRouter
-from destinies.llm.types import ChatMessage, ChatRequest, StreamEvent, StreamStarted, TextDelta
+from destinies.llm.types import (
+    ChatMessage,
+    ChatRequest,
+    StreamEvent,
+    StreamStarted,
+    StreamStatus,
+    TextDelta,
+)
 from destinies.story.context import (
     ContextPlanner,
     codex_with_facts,
@@ -490,6 +497,8 @@ class StoryEngine:
                     if isinstance(event, StreamStarted):
                         answering = event.provider
                         fallback_from = event.fallback_from
+                        await on_event(event)
+                    elif isinstance(event, StreamStatus):
                         await on_event(event)
                     elif isinstance(event, TextDelta):
                         visible = parser.feed(event.text)

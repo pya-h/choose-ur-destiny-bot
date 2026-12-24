@@ -198,6 +198,8 @@ class Settings(BaseSettings):
     llm_limits_json: str = ""
 
     llm_max_attempts: int = Field(default=3, ge=1)
+    llm_rate_limit_retries: int = Field(default=2, ge=0)
+    llm_max_queue_wait_seconds: float = Field(default=30.0, ge=0)
     llm_backoff_base_seconds: float = Field(default=0.5, ge=0)
     llm_backoff_max_seconds: float = Field(default=8.0, ge=0)
     llm_total_timeout_seconds: float = Field(default=180.0, gt=0)

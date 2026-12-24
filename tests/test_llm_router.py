@@ -1,6 +1,7 @@
 import asyncio
 import logging
-from collections.abc import AsyncGenerator, AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator, Callable
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -19,11 +20,14 @@ from destinies.llm.types import (
     ChatRequest,
     StreamEvent,
     StreamStarted,
+    StreamStatus,
+    StreamStatusKind,
     TextDelta,
     TokenUsage,
     UsageReport,
 )
 from destinies.story.models import ProviderModel
+from destinies.timeutil import utc_now
 from tests.support import provider_spec, registry_of
 
 GEMINI = ProviderModel("gemini", "gemini-model")
@@ -122,7 +126,11 @@ class Harness:
         script: dict[str, list[list[Step]]],
         *,
         max_attempts: int = 2,
+        max_queue_wait_seconds: float = 30.0,
+        max_rate_limit_retries: int = 2,
         specs: dict[str, ProviderSpec] | None = None,
+        limiter: RateLimiter | None = None,
+        clock: Callable[[], datetime] | None = None,
     ) -> None:
         self.client = ScriptedClient(script)
         self.registry = registry_of(
@@ -132,7 +140,7 @@ class Harness:
                 "groq": provider_spec("groq"),
             }
         )
-        self.limiter = RateLimiter(self.registry.models)
+        self.limiter = limiter or RateLimiter(self.registry.models)
         self.health = HealthRegistry()
         self.delays: list[float] = []
         self.router = LlmRouter(
@@ -144,9 +152,12 @@ class Harness:
                 max_attempts=max_attempts,
                 backoff_base_seconds=0.0,
                 backoff_max_seconds=0.0,
+                max_queue_wait_seconds=max_queue_wait_seconds,
+                max_rate_limit_retries=max_rate_limit_retries,
             ),
             sleep=self._sleep,
             rng=lambda: 0.0,
+            clock=clock or utc_now,
         )
 
     async def _sleep(self, delay: float) -> None:
@@ -225,7 +236,7 @@ async def test_auth_failure_is_not_retried_or_called_again() -> None:
     assert harness.health.state(GEMINI).status is HealthStatus.UNAUTHORIZED
 
 
-async def test_rate_limit_moves_on_without_retrying(
+async def test_rate_limit_falls_back_first_when_another_provider_is_usable(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     harness = Harness(
@@ -247,6 +258,69 @@ async def test_rate_limit_moves_on_without_retrying(
         record for record in caplog.records if record.message == "provider failed; falling back"
     )
     assert getattr(fallback, "fallback_from", None) == "gemini:gemini-model"
+
+
+async def test_rate_limit_waits_and_retries_when_no_other_provider_is_usable() -> None:
+    harness = Harness(
+        {
+            "gemini": [
+                [ProviderHTTPError("gemini", 429, "slow down", retry_after=5)],
+                [text("recovered")],
+            ],
+            "groq": [[text("never")]],
+        },
+        specs={"gemini": provider_spec("gemini")},
+        max_attempts=1,
+    )
+
+    events = await harness.collect()
+
+    assert harness.client.calls == [
+        ("gemini", "gemini-model"),
+        ("gemini", "gemini-model"),
+    ]
+    assert harness.delays == [5.0]
+    statuses = [event for event in events if isinstance(event, StreamStatus)]
+    assert len(statuses) == 1
+    assert statuses[0].kind is StreamStatusKind.RATE_LIMITED
+    assert statuses[0].wait_seconds == 5.0
+    assert [event.text for event in events if isinstance(event, TextDelta)] == ["recovered"]
+    assert harness.health.state(GEMINI).status is HealthStatus.HEALTHY
+
+
+async def test_rate_limit_429_respects_the_queue_wait_and_retry_caps() -> None:
+    harness = Harness(
+        {
+            "gemini": [[ProviderHTTPError("gemini", 429, "slow down", retry_after=120)]],
+        },
+        specs={"gemini": provider_spec("gemini")},
+        max_attempts=1,
+        max_queue_wait_seconds=30.0,
+    )
+
+    with pytest.raises(AllProvidersFailedError) as info:
+        await harness.collect()
+
+    assert "exceeds limit 30s" in str(info.value)
+    assert harness.delays == []
+    assert harness.client.calls == [("gemini", "gemini-model")]
+
+    retry_harness = Harness(
+        {
+            "gemini": [
+                [ProviderHTTPError("gemini", 429, "slow down", retry_after=1)],
+                [ProviderHTTPError("gemini", 429, "still slow", retry_after=1)],
+            ],
+        },
+        specs={"gemini": provider_spec("gemini")},
+        max_attempts=1,
+        max_rate_limit_retries=1,
+    )
+    with pytest.raises(AllProvidersFailedError) as retry_info:
+        await retry_harness.collect()
+    assert "rate limit retry budget exhausted" in str(retry_info.value)
+    assert retry_harness.delays == [1.0]
+    assert len(retry_harness.client.calls) == 2
 
 
 async def test_content_policy_400_does_not_fall_back() -> None:
@@ -315,21 +389,249 @@ async def test_all_providers_failing_lists_each_reason() -> None:
     assert any("groq" in attempt for attempt in info.value.attempts)
 
 
-async def test_exhausted_local_limit_skips_the_provider() -> None:
+async def test_exhausted_local_limit_skips_the_provider_when_wait_exceeds_budget() -> None:
     harness = Harness(
         {"gemini": [[text("never")]], "groq": [[text("ok")]]},
         specs={
             "gemini": provider_spec("gemini", rpm=1),
             "groq": provider_spec("groq"),
         },
+        max_queue_wait_seconds=0.0,
     )
-    harness.limiter.bucket_for(GEMINI).record_request(0)
+    assert await harness.limiter.bucket_for(GEMINI).try_reserve(0) is None
 
     events = await harness.collect()
 
     assert harness.client.calls == [("groq", "groq-model")]
     assert isinstance(events[0], StreamStarted)
     assert events[0].provider == GROQ
+
+
+async def test_local_limit_waits_with_status_and_recovers_at_minute_boundary() -> None:
+    now = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+    delays: list[float] = []
+
+    def clock() -> datetime:
+        return now
+
+    async def advance(delay: float) -> None:
+        nonlocal now
+        delays.append(delay)
+        now += timedelta(seconds=delay)
+
+    spec = provider_spec("gemini", rpm=1)
+    registry = registry_of({"gemini": spec})
+    limiter = RateLimiter(registry.models, clock=clock, sleep=advance)
+    assert await limiter.bucket_for(GEMINI).try_reserve(0) is None
+    client = ScriptedClient({"gemini": [[text("quota back")]]})
+    router = LlmRouter(
+        client=client,
+        registry=registry,
+        limiter=limiter,
+        health=HealthRegistry(clock=clock),
+        config=RouterConfig(
+            max_attempts=1,
+            backoff_base_seconds=0.0,
+            backoff_max_seconds=0.0,
+            max_queue_wait_seconds=120.0,
+        ),
+        sleep=advance,
+        rng=lambda: 0.0,
+        clock=clock,
+    )
+
+    events = await _drain(router)
+
+    statuses = [event for event in events if isinstance(event, StreamStatus)]
+    assert len(statuses) == 1
+    assert statuses[0].kind is StreamStatusKind.RATE_LIMITED
+    assert statuses[0].wait_seconds == pytest.approx(60.0)
+    assert delays == [pytest.approx(60.0)]
+    assert client.calls == [("gemini", "gemini-model")]
+    assert [event.text for event in events if isinstance(event, TextDelta)] == ["quota back"]
+    assert limiter.bucket_for(GEMINI).snapshot().requests_this_minute == 1
+    assert limiter.bucket_for(GEMINI).snapshot().requests_today == 2
+
+
+async def test_two_concurrent_users_wait_for_quota_and_both_complete() -> None:
+    now = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+
+    def clock() -> datetime:
+        return now
+
+    async def advance(delay: float) -> None:
+        nonlocal now
+        await asyncio.sleep(0)
+        now += timedelta(seconds=delay)
+
+    spec = provider_spec("gemini", rpm=1)
+    registry = registry_of({"gemini": spec})
+    limiter = RateLimiter(registry.models, clock=clock, sleep=advance)
+    client = ScriptedClient({"gemini": [[text("first")], [text("second")]]})
+    router = LlmRouter(
+        client=client,
+        registry=registry,
+        limiter=limiter,
+        health=HealthRegistry(clock=clock),
+        config=RouterConfig(
+            max_attempts=1,
+            backoff_base_seconds=0.0,
+            backoff_max_seconds=0.0,
+            max_concurrent=4,
+            max_queue_wait_seconds=120.0,
+        ),
+        sleep=advance,
+        rng=lambda: 0.0,
+        clock=clock,
+    )
+
+    async def collect() -> tuple[list[StreamEvent], list[str]]:
+        events = await _drain(router)
+        return events, [event.text for event in events if isinstance(event, TextDelta)]
+
+    first, second = await asyncio.gather(collect(), collect())
+
+    assert sorted(first[1] + second[1]) == ["first", "second"]
+    all_events = first[0] + second[0]
+    assert any(
+        isinstance(event, StreamStatus) and event.kind is StreamStatusKind.RATE_LIMITED
+        for event in all_events
+    )
+    assert len(client.calls) == 2
+    assert now > datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+
+
+async def test_backoff_sleep_does_not_hold_the_concurrency_slot() -> None:
+    sleeping = asyncio.Event()
+    release_sleep = asyncio.Event()
+
+    class Client:
+        def __init__(self) -> None:
+            self.gemini_calls = 0
+
+        async def stream_chat(
+            self, spec: ProviderSpec, model: str, request: ChatRequest
+        ) -> AsyncGenerator[StreamEvent, None]:
+            _ = model, request
+            if spec.name == "gemini":
+                self.gemini_calls += 1
+                if self.gemini_calls == 1:
+                    raise ProviderHTTPError("gemini", 500, "boom")
+                await asyncio.sleep(0)
+                yield text("recovered")
+            else:
+                yield text("other")
+
+        async def probe(self, spec: ProviderSpec, model: str) -> None:
+            return None
+
+    client = Client()
+    registry = registry_of(
+        {
+            "gemini": provider_spec("gemini"),
+            "groq": provider_spec("groq"),
+        }
+    )
+
+    async def sleep(delay: float) -> None:
+        _ = delay
+        sleeping.set()
+        await release_sleep.wait()
+
+    router = LlmRouter(
+        client=client,
+        registry=registry,
+        limiter=RateLimiter(registry.models),
+        health=HealthRegistry(),
+        config=RouterConfig(
+            max_attempts=2,
+            backoff_base_seconds=1.0,
+            backoff_max_seconds=1.0,
+            max_concurrent=1,
+        ),
+        sleep=sleep,
+        rng=lambda: 0.0,
+    )
+
+    async def collect(preferred: ProviderModel | None = None) -> list[str]:
+        return await _drain_texts(router.stream(REQUEST, preferred))
+
+    first = asyncio.create_task(collect(preferred=GEMINI))
+    await asyncio.wait_for(sleeping.wait(), timeout=1.0)
+    second = await asyncio.wait_for(collect(preferred=GROQ), timeout=1.0)
+    assert second == ["other"]
+    release_sleep.set()
+    assert await asyncio.wait_for(first, timeout=1.0) == ["recovered"]
+
+
+async def test_waiting_for_a_concurrency_slot_emits_a_status_event() -> None:
+    started = asyncio.Event()
+    release = asyncio.Event()
+    client = GateClient(started, release)
+    router = _blocking_router(client, max_concurrent=1)
+
+    async def collect() -> list[str]:
+        return await _drain_texts(router.stream(REQUEST))
+
+    first = asyncio.create_task(collect())
+    await asyncio.wait_for(started.wait(), timeout=1.0)
+
+    stream = router.stream(REQUEST)
+    status = await asyncio.wait_for(anext(stream), timeout=1.0)
+    assert isinstance(status, StreamStatus)
+    assert status.kind is StreamStatusKind.WAITING_CAPACITY
+
+    release.set()
+    assert await asyncio.wait_for(first, timeout=1.0) == ["first", " done"]
+    rest = [event async for event in stream]
+    assert [event.text for event in rest if isinstance(event, TextDelta)] == ["call2"]
+
+
+async def test_cancelling_during_rate_limit_wait_does_not_charge_the_bucket() -> None:
+    now = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+    entered = asyncio.Event()
+
+    def clock() -> datetime:
+        return now
+
+    async def blocked_sleep(delay: float) -> None:
+        _ = delay
+        entered.set()
+        await asyncio.Future()
+
+    spec = provider_spec("gemini", rpm=1)
+    registry = registry_of({"gemini": spec})
+    limiter = RateLimiter(registry.models, clock=clock, sleep=blocked_sleep)
+    assert await limiter.bucket_for(GEMINI).try_reserve(0) is None
+    client = ScriptedClient({"gemini": [[text("never")]]})
+    router = LlmRouter(
+        client=client,
+        registry=registry,
+        limiter=limiter,
+        health=HealthRegistry(clock=clock),
+        config=RouterConfig(
+            max_attempts=1,
+            backoff_base_seconds=0.0,
+            backoff_max_seconds=0.0,
+            max_queue_wait_seconds=120.0,
+        ),
+        sleep=blocked_sleep,
+        rng=lambda: 0.0,
+        clock=clock,
+    )
+
+    async def collect() -> list[StreamEvent]:
+        return [event async for event in router.stream(REQUEST)]
+
+    task = asyncio.create_task(collect())
+    await asyncio.wait_for(entered.wait(), timeout=1.0)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert client.calls == []
+    assert limiter.bucket_for(GEMINI).snapshot().requests_this_minute == 1
+    assert limiter.bucket_for(GEMINI).snapshot().requests_today == 1
 
 
 async def test_transient_5xx_is_retried_on_the_same_provider() -> None:

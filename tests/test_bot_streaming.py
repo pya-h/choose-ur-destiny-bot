@@ -132,6 +132,61 @@ async def test_live_renderer_reuses_draft_id_and_finalizes_clean_prose_with_cont
     assert {draft_id for _, draft_id, _, _ in transport.drafts} == {draft_id}
 
 
+async def test_status_updates_preview_without_entering_prose_or_final_message() -> None:
+    transport = FakeTransport()
+
+    async def noop(_delay: float) -> None:
+        return None
+
+    streaming = StreamingMessage(
+        chat_id=1,
+        transport=transport,
+        config=StreamConfig(mode=StreamMode.EDIT),
+        runtime=StreamRuntime(
+            clock=lambda: 10.0,
+            sleep=_park,
+            preview_pacer=PreviewUpdatePacer(clock=lambda: 0.0, sleep=noop),
+        ),
+    )
+    await streaming.start()
+    await streaming.status("Waiting for a free model slot…")
+    assert transport.edits[-1][1] == "Waiting for a free model slot…"
+    assert streaming.buffer.text == ""
+
+    await streaming.status("Waiting for a free model slot…")
+    assert len(transport.edits) == 1
+
+    await streaming.feed("Real prose.")
+    await streaming.flush()
+    assert transport.edits[-1][1] == "Real prose."
+    assert streaming.buffer.text == "Real prose."
+
+    await streaming.status("late status")
+    assert transport.edits[-1][1] == "Real prose."
+
+    await streaming.finalize(final_text="Clean final prose.")
+    assert transport.edits[-1][1] == "Clean final prose."
+    assert "Waiting" not in transport.edits[-1][1]
+
+
+async def test_status_before_a_prose_less_finish_is_replaced_by_the_footer() -> None:
+    transport = FakeTransport()
+    streaming = StreamingMessage(
+        chat_id=1,
+        transport=transport,
+        config=StreamConfig(mode=StreamMode.LIVE),
+        runtime=StreamRuntime(clock=lambda: 10.0, sleep=_park),
+    )
+    await streaming.start()
+    await streaming.status("Provider is busy — waiting ~5s…")
+    assert transport.drafts[-1][2] == "Provider is busy — waiting ~5s…"
+    assert streaming.buffer.text == ""
+
+    await streaming.finalize(footer="Timed out.")
+    assert transport.sent[-1] == ("Timed out.", None)
+    assert all("Provider is busy" not in text for text, _ in transport.sent)
+
+
 async def test_draft_renderer_starts_a_new_id_after_a_4096_character_part() -> None:
     transport = FakeTransport()
     renderer = DraftRenderer(chat_id=1, transport=transport)

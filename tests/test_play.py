@@ -16,13 +16,27 @@ from aiogram.types import Message
 from destinies.bot.callbacks import encode
 from destinies.bot.i18n import translator_for
 from destinies.bot.routers import play
-from destinies.bot.session import PlayConfig, PlaySession, SessionRegistry
+from destinies.bot.session import (
+    PlayConfig,
+    PlaySession,
+    PreviewUpdatePacer,
+    SessionRegistry,
+)
 from destinies.bot.streaming import render_chunks
+from destinies.config import ProviderSpec
 from destinies.db.repository import Repository
 from destinies.llm.errors import ProviderStreamError
+from destinies.llm.health import HealthRegistry
 from destinies.llm.parser import DestinyMeta, MetaStatus
-from destinies.llm.router import LlmRouter
-from destinies.llm.types import ChatRequest, StreamEvent, TextDelta
+from destinies.llm.ratelimit import RateLimiter
+from destinies.llm.router import LlmRouter, RouterConfig
+from destinies.llm.types import (
+    ChatRequest,
+    StreamEvent,
+    StreamStatus,
+    StreamStatusKind,
+    TextDelta,
+)
 from destinies.story.engine import EngineConfig, StoryEngine, TurnResult
 from destinies.story.models import (
     POV,
@@ -38,6 +52,7 @@ from destinies.story.models import (
     UserPreferences,
 )
 from tests.bot_support import make_callback, make_message
+from tests.support import provider_spec, registry_of
 
 TR = translator_for(Language.EN)
 
@@ -932,6 +947,157 @@ async def test_deliver_timeout_leaves_the_story_unchanged(
     stored = await repository.get_story(1, "s1")
     assert stored is not None
     assert stored.turn_count == 2
+
+
+async def test_deliver_renders_waiting_status_without_leaking_into_final_prose(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    transport = FakeTransport()
+    _patch_transport(monkeypatch, transport)
+    message, _sent = make_message()
+
+    async def noop(_delay: float) -> None:
+        return None
+
+    session = PlaySession(
+        preview_pacer=PreviewUpdatePacer(clock=lambda: 0.0, sleep=noop),
+    )
+
+    async def run(sink: object) -> TurnResult:
+        await sink(StreamStatus(StreamStatusKind.QUEUED))  # type: ignore[operator]
+        await sink(  # type: ignore[operator]
+            StreamStatus(
+                StreamStatusKind.RATE_LIMITED,
+                provider=ProviderModel("fake", "scripted"),
+                wait_seconds=4.4,
+            )
+        )
+        await sink(StreamStatus(StreamStatusKind.RETRYING))  # type: ignore[operator]
+        await sink(TextDelta("Hello world"))  # type: ignore[operator]
+        return _result()
+
+    result = await play._deliver(  # pyright: ignore[reportPrivateUsage]
+        message,
+        run,  # type: ignore[arg-type]
+        translator=TR,
+        session=session,
+        bot=cast("Bot", object()),
+        user_id=1,
+        stream_mode=StreamMode.EDIT,
+    )
+
+    assert result is not None
+    assert result.persisted is True
+    queued = TR.t("status_queued")
+    limited = TR.t("status_rate_limited", seconds=4)
+    retrying = TR.t("status_retrying")
+    assert queued in transport.edits
+    assert limited in transport.edits
+    assert retrying in transport.edits
+    assert "Hello world" in transport.edits[-1]
+    assert queued not in transport.edits[-1]
+    assert limited not in transport.edits[-1]
+    assert retrying not in transport.edits[-1]
+
+
+async def test_stop_cancels_a_turn_waiting_for_rate_limit(
+    repository: Repository, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await repository.upsert_user(1, "p", "P", NOW)
+    await repository.create_story(_story())
+    transport = FakeTransport()
+    _patch_transport(monkeypatch, transport)
+    message, _sent = make_message()
+    now = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+    entered = asyncio.Event()
+
+    def clock() -> datetime:
+        return now
+
+    async def blocked_sleep(delay: float) -> None:
+        _ = delay
+        entered.set()
+        await asyncio.Future()
+
+    spec = provider_spec("fake", rpm=1)
+    registry = registry_of({"fake": spec})
+    limiter = RateLimiter(registry.models, clock=clock, sleep=blocked_sleep)
+    model = ProviderModel("fake", "fake-model")
+    assert await limiter.bucket_for(model).try_reserve(0) is None
+
+    class UnusedClient:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def stream_chat(
+            self, spec: ProviderSpec, model: str, request: ChatRequest
+        ) -> AsyncGenerator[StreamEvent, None]:
+            _ = spec, model, request
+            self.calls += 1
+            yield TextDelta("never")
+
+        async def probe(self, spec: ProviderSpec, model: str) -> None:
+            return None
+
+    client = UnusedClient()
+    router = LlmRouter(
+        client=client,
+        registry=registry,
+        limiter=limiter,
+        health=HealthRegistry(clock=clock),
+        config=RouterConfig(
+            max_attempts=1,
+            backoff_base_seconds=0.0,
+            backoff_max_seconds=0.0,
+            max_queue_wait_seconds=120.0,
+        ),
+        sleep=blocked_sleep,
+        rng=lambda: 0.0,
+        clock=clock,
+    )
+    engine = StoryEngine(
+        repository,
+        router,
+        EngineConfig(context_tokens=1_000),
+        clock=lambda: NOW,
+    )
+    story = await repository.get_active_story(1)
+    assert story is not None
+    session = PlaySession()
+
+    async def run(sink: object) -> TurnResult:
+        return await engine.take_action(story, "I wait.", on_event=sink)  # type: ignore[arg-type]
+
+    task = asyncio.create_task(
+        play._deliver(  # pyright: ignore[reportPrivateUsage]
+            message,
+            run,
+            translator=TR,
+            session=session,
+            bot=cast("Bot", object()),
+            user_id=1,
+            stream_mode=StreamMode.EDIT,
+        )
+    )
+    await asyncio.wait_for(entered.wait(), timeout=1.0)
+    assert TR.t("status_rate_limited", seconds=60) in transport.edits
+
+    stop_message, stop_sent = make_message("/stop")
+    await play.cmd_stop(stop_message, TR, cast(FSMContext, object()), session)
+
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert stop_sent == []
+    assert not session.lock.locked()
+    assert session.active is None
+    assert client.calls == 0
+    assert limiter.bucket_for(model).snapshot().requests_this_minute == 1
+    stored = await repository.get_story(1, "s1")
+    assert stored is not None
+    assert stored.turn_count == 1
+    assert stored.updated_at == NOW
+    assert await repository.all_turns("s1") == ()
+    assert any(TR.t("stopped_footer") in text for text in transport.edits)
 
 
 async def test_suggest_runs_under_lock_and_stop_cancels_it(repository: Repository) -> None:

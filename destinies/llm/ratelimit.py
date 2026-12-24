@@ -2,13 +2,26 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+import asyncio
+import math
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from destinies.config import RegisteredModel
+from destinies.llm.errors import RateLimitWaitTimeoutError
 from destinies.story.models import ProviderModel
 from destinies.timeutil import utc_now
+
+type Clock = Callable[[], datetime]
+type Sleep = Callable[[float], Awaitable[None]]
+type WaitNotifier = Callable[["RateLimitWait"], Awaitable[None]]
+
+
+@dataclass(frozen=True, slots=True)
+class RateLimitWait:
+    wait_seconds: float
+    reason: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -25,12 +38,15 @@ class TokenBucket:
         rpd: int,
         tpm: int,
         *,
-        clock: Callable[[], datetime] = utc_now,
+        clock: Clock = utc_now,
+        sleep: Sleep = asyncio.sleep,
     ) -> None:
         self._rpm = rpm
         self._rpd = rpd
         self._tpm = tpm
         self._clock = clock
+        self._sleep = sleep
+        self._lock = asyncio.Lock()
         now = clock()
         self._minute = now.replace(second=0, microsecond=0)
         self._day: date = now.date()
@@ -49,23 +65,88 @@ class TokenBucket:
             self._day = now.date()
             self._day_requests = 0
 
-    def can_spend(self, estimated_tokens: int) -> bool:
+    def wait_info(self, estimated_tokens: int) -> RateLimitWait | None:
         self._roll()
-        if self._rpm and self._minute_requests >= self._rpm:
-            return False
-        if self._rpd and self._day_requests >= self._rpd:
-            return False
-        return not (self._tpm and self._minute_tokens + estimated_tokens > self._tpm)
+        return self._blocked(estimated_tokens)
 
-    def record_request(self, estimated_tokens: int) -> None:
-        self._roll()
-        self._minute_requests += 1
-        self._day_requests += 1
-        self._minute_tokens += estimated_tokens
+    def _blocked(self, estimated_tokens: int) -> RateLimitWait | None:
+        now = self._clock()
+        waits: list[RateLimitWait] = []
+        if self._rpm and self._minute_requests >= self._rpm:
+            waits.append(
+                RateLimitWait(
+                    max(0.001, _seconds_until_next_minute(now)),
+                    f"requests per minute limit ({self._rpm}) reached",
+                )
+            )
+        if self._rpd and self._day_requests >= self._rpd:
+            waits.append(
+                RateLimitWait(
+                    max(0.001, _seconds_until_next_day(now)),
+                    f"daily request limit ({self._rpd}) reached",
+                )
+            )
+        if self._tpm and self._minute_tokens + estimated_tokens > self._tpm:
+            if estimated_tokens > self._tpm:
+                return RateLimitWait(
+                    math.inf,
+                    f"request needs ~{estimated_tokens} tokens, per-minute limit is {self._tpm}",
+                )
+            waits.append(
+                RateLimitWait(
+                    max(0.001, _seconds_until_next_minute(now)),
+                    f"tokens per minute limit ({self._tpm}) reached",
+                )
+            )
+        if not waits:
+            return None
+        return max(waits, key=lambda item: item.wait_seconds)
+
+    async def try_reserve(self, estimated_tokens: int) -> RateLimitWait | None:
+        """Atomically reserve quota, or report how long the caller must wait."""
+        async with self._lock:
+            self._roll()
+            blocked = self._blocked(estimated_tokens)
+            if blocked is not None:
+                return blocked
+            self._minute_requests += 1
+            self._day_requests += 1
+            self._minute_tokens += estimated_tokens
+            return None
+
+    async def acquire(
+        self,
+        estimated_tokens: int,
+        *,
+        deadline: float,
+        wait_notifier: WaitNotifier | None = None,
+    ) -> float:
+        """Reserve one request, waiting up to `deadline` seconds; returns time waited."""
+        waited = 0.0
+        while True:
+            blocked = await self.try_reserve(estimated_tokens)
+            if blocked is None:
+                return waited
+            if math.isinf(blocked.wait_seconds) or blocked.wait_seconds > deadline - waited:
+                raise RateLimitWaitTimeoutError(
+                    f"{blocked.reason}; needs ~{blocked.wait_seconds:.0f}s",
+                    wait_seconds=blocked.wait_seconds,
+                )
+            if wait_notifier is not None:
+                await wait_notifier(blocked)
+            await self._sleep(blocked.wait_seconds)
+            waited += blocked.wait_seconds
+
+    async def sleep(self, seconds: float) -> None:
+        await self._sleep(seconds)
 
     def record_usage(self, actual_tokens: int, estimated_tokens: int) -> None:
         self._roll()
-        self._minute_tokens += max(0, actual_tokens - estimated_tokens)
+        self._minute_tokens = max(0, self._minute_tokens + actual_tokens - estimated_tokens)
+
+    def refund_tokens(self, estimated_tokens: int) -> None:
+        self._roll()
+        self._minute_tokens = max(0, self._minute_tokens - estimated_tokens)
 
     def snapshot(self) -> BucketSnapshot:
         self._roll()
@@ -81,14 +162,15 @@ class RateLimiter:
         self,
         models: Iterable[RegisteredModel],
         *,
-        clock: Callable[[], datetime] = utc_now,
+        clock: Clock = utc_now,
+        sleep: Sleep = asyncio.sleep,
     ) -> None:
         self._buckets: dict[str, TokenBucket] = {}
         for registered in models:
             spec = registered.spec
             self._buckets.setdefault(
                 spec.name,
-                TokenBucket(spec.rpm, spec.rpd, spec.tpm, clock=clock),
+                TokenBucket(spec.rpm, spec.rpd, spec.tpm, clock=clock, sleep=sleep),
             )
 
     def bucket_for(self, ref: ProviderModel) -> TokenBucket:
@@ -96,3 +178,13 @@ class RateLimiter:
         if bucket is None:
             raise KeyError(f"no rate bucket for {ref}")
         return bucket
+
+
+def _seconds_until_next_minute(now: datetime) -> float:
+    next_minute = now.replace(second=0, microsecond=0) + timedelta(minutes=1)
+    return (next_minute - now).total_seconds()
+
+
+def _seconds_until_next_day(now: datetime) -> float:
+    next_day = now.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
+    return (next_day - now).total_seconds()

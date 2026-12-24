@@ -127,12 +127,14 @@ important ones; `.env.example` documents every variable:
 | `LOG_LEVEL` / `LOG_FORMAT` | `INFO` / `console` | `json` for production |
 | `MAX_CONCURRENT_GENERATIONS` | `4` | Global generation semaphore |
 | `PER_USER_COOLDOWN_SECONDS` | `2` | Minimum delay between a user's actions |
+| `TURN_TIMEOUT_SECONDS` | `60` | Absolute turn deadline; expiry leaves the story unchanged |
 | `DAILY_REQUEST_BUDGET` | `0` | Optional cap on accepted LLM requests per UTC day; 0 = off |
 | `CONTEXT_TURNS` | `8` | Recent turns sent verbatim to the model |
 | `MAX_OUTPUT_TOKENS` | `600` | Output reservation per turn |
 | `STREAM_SENTENCES` | `2` | Complete sentences per stream update |
 | `STREAM_MIN_INTERVAL_SECONDS` / `STREAM_MAX_INTERVAL_SECONDS` | `1.0` / `3.0` | Minimum and forced update intervals |
 | `LLM_MAX_ATTEMPTS` / `LLM_*_TIMEOUT_SECONDS` | see `.env.example` | Retries, backoff and timeouts |
+| `LLM_MAX_QUEUE_WAIT_SECONDS` / `LLM_RATE_LIMIT_RETRIES` | `30` / `2` | Rate-limit wait budget and per-attempt 429 retries |
 | `HEALTH_CACHE_SECONDS` / `HEALTH_PROBE_TIMEOUT_SECONDS` | `600` / `10` | Health probe cache and timeout |
 | `DROP_PENDING_UPDATES` | `false` | Drop queued updates on startup |
 | `LLM_EXTRA_BODY_JSON` / `LLM_LIMITS_JSON` | empty | Per-provider request fields / limits overrides |

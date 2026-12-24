@@ -3,11 +3,19 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from enum import StrEnum
 from typing import Literal
 
 from destinies.story.models import ProviderModel
 
 type MessageRole = Literal["system", "user", "assistant"]
+
+
+class StreamStatusKind(StrEnum):
+    QUEUED = "queued"
+    WAITING_CAPACITY = "waiting_capacity"
+    RATE_LIMITED = "rate_limited"
+    RETRYING = "retrying"
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,6 +45,13 @@ class StreamStarted:
 
 
 @dataclass(frozen=True, slots=True)
+class StreamStatus:
+    kind: StreamStatusKind
+    provider: ProviderModel | None = None
+    wait_seconds: float | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class TextDelta:
     text: str
 
@@ -51,4 +66,4 @@ class UsageReport:
     usage: TokenUsage
 
 
-type StreamEvent = StreamStarted | TextDelta | ReasoningDelta | UsageReport
+type StreamEvent = StreamStarted | StreamStatus | TextDelta | ReasoningDelta | UsageReport

@@ -342,6 +342,7 @@ class StreamingMessage:
         self._typing: asyncio.Task[None] | None = None
         self._closed = False
         self._preview_failed = False
+        self._status_text: str | None = None
 
     @property
     def active_draft_id(self) -> int | None:
@@ -361,9 +362,36 @@ class StreamingMessage:
     async def feed(self, chunk: str) -> None:
         self.buffer.append(chunk)
 
+    async def status(self, text: str) -> None:
+        """Show a temporary waiting status in the preview without touching the prose buffer."""
+        if (
+            self._closed
+            or self.buffer.text
+            or self._status_text == text
+            or isinstance(self._renderer, OffRenderer)
+        ):
+            return
+        self._status_text = text
+        try:
+            await self.runtime.preview_pacer.wait(self.chat_id)
+            if self._closed or self.buffer.text:
+                return
+            await self._renderer.update(text)
+        except DraftUnavailableError:
+            await self._switch_to_edit()
+            if not isinstance(self._renderer, OffRenderer):
+                try:
+                    await self._renderer.update(text)
+                except TelegramAPIError:
+                    await self._disable_preview()
+        except TelegramAPIError:
+            await self._disable_preview()
+        self._notify_draft_id_change(self.active_draft_id)
+
     async def flush(self) -> None:
         if self._closed or len(self.buffer.text) == self.buffer.flushed_chars:
             return
+        self._status_text = None
         try:
             await self.runtime.preview_pacer.wait(self.chat_id)
             await self._renderer.update(self.buffer.text)
@@ -384,6 +412,7 @@ class StreamingMessage:
         if self._closed:
             return
         self._closed = True
+        self._status_text = None
         self._notify_draft_id_change(None)
         await self._cancel_background_tasks()
         body = self.buffer.text if final_text is None else final_text

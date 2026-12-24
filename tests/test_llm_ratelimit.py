@@ -1,7 +1,11 @@
+import asyncio
 from datetime import UTC, datetime, timedelta
 
+import pytest
+
 from destinies.config import ProviderName
-from destinies.llm.ratelimit import RateLimiter, TokenBucket
+from destinies.llm.errors import RateLimitWaitTimeoutError
+from destinies.llm.ratelimit import RateLimiter, RateLimitWait, TokenBucket
 from destinies.story.models import ProviderModel
 from tests.support import provider_spec, registry_of
 
@@ -16,47 +20,137 @@ class Clock:
         return self.now
 
 
-def test_rpm_and_rpd_reset_on_their_own_boundaries() -> None:
+def _advancing_sleep(clock: Clock, sleeps: list[float]):
+    async def sleep(delay: float) -> None:
+        sleeps.append(delay)
+        clock.now += timedelta(seconds=delay)
+
+    return sleep
+
+
+async def test_rpm_resets_on_the_minute_boundary_and_waits() -> None:
     clock = Clock(NOW)
-    bucket = TokenBucket(rpm=2, rpd=3, tpm=0, clock=clock)
+    sleeps: list[float] = []
+    waits: list[RateLimitWait] = []
 
-    assert bucket.can_spend(0) is True
-    bucket.record_request(0)
-    bucket.record_request(0)
-    assert bucket.can_spend(0) is False
+    async def notify(wait: RateLimitWait) -> None:
+        waits.append(wait)
 
-    clock.now += timedelta(minutes=1)
-    assert bucket.can_spend(0) is True
-    bucket.record_request(0)
-    assert bucket.can_spend(0) is False
+    bucket = TokenBucket(
+        rpm=2,
+        rpd=0,
+        tpm=0,
+        clock=clock,
+        sleep=_advancing_sleep(clock, sleeps),
+    )
+
+    assert await bucket.try_reserve(0) is None
+    assert await bucket.try_reserve(0) is None
+    blocked = await bucket.try_reserve(0)
+    assert blocked is not None
+    assert blocked.wait_seconds == pytest.approx(60.0)
+
+    waited = await bucket.acquire(0, deadline=90, wait_notifier=notify)
+    assert waited == pytest.approx(60.0)
+    assert sleeps == [pytest.approx(60.0)]
+    assert len(waits) == 1
+    assert "requests per minute" in waits[0].reason
+    assert bucket.snapshot().requests_this_minute == 1
+    assert bucket.snapshot().requests_today == 3
+
+
+async def test_rpd_boundary_waits_or_times_out() -> None:
+    clock = Clock(NOW)
+    sleeps: list[float] = []
+    bucket = TokenBucket(
+        rpm=0,
+        rpd=1,
+        tpm=0,
+        clock=clock,
+        sleep=_advancing_sleep(clock, sleeps),
+    )
+    assert await bucket.try_reserve(0) is None
+
+    with pytest.raises(RateLimitWaitTimeoutError, match="daily request limit") as info:
+        await bucket.acquire(0, deadline=30)
+    assert info.value.wait_seconds == pytest.approx(12 * 3600)
+    assert sleeps == []
 
     clock.now += timedelta(days=1)
-    assert bucket.can_spend(0) is True
-    assert bucket.snapshot().requests_today == 0
+    assert await bucket.try_reserve(0) is None
 
 
-def test_tpm_counts_estimates_and_usage_corrections() -> None:
+async def test_tpm_counts_estimates_usage_corrections_and_refunds() -> None:
     clock = Clock(NOW)
     bucket = TokenBucket(rpm=0, rpd=0, tpm=100, clock=clock)
 
-    assert bucket.can_spend(60) is True
-    bucket.record_request(60)
+    assert await bucket.try_reserve(60) is None
     bucket.record_usage(80, 60)
-
     assert bucket.snapshot().tokens_this_minute == 80
-    assert bucket.can_spend(30) is False
-    assert bucket.can_spend(20) is True
+    blocked = bucket.wait_info(30)
+    assert blocked is not None
+    assert blocked.wait_seconds == pytest.approx(60.0)
+    assert bucket.wait_info(20) is None
 
-    clock.now += timedelta(minutes=1)
-    assert bucket.can_spend(100) is True
+    bucket.refund_tokens(80)
+    assert bucket.snapshot().tokens_this_minute == 0
+    assert await bucket.try_reserve(100) is None
 
 
-def test_zero_limits_mean_unlimited() -> None:
+async def test_zero_limits_mean_unlimited() -> None:
     bucket = TokenBucket(rpm=0, rpd=0, tpm=0)
 
     for _ in range(50):
-        assert bucket.can_spend(10_000) is True
-        bucket.record_request(10_000)
+        assert await bucket.try_reserve(10_000) is None
+
+
+async def test_request_larger_than_tpm_fails_immediately() -> None:
+    bucket = TokenBucket(rpm=0, rpd=0, tpm=100)
+
+    with pytest.raises(RateLimitWaitTimeoutError, match="per-minute limit is 100"):
+        await bucket.acquire(150, deadline=30)
+
+
+async def test_concurrent_reserves_never_exceed_the_bucket() -> None:
+    bucket = TokenBucket(rpm=2, rpd=0, tpm=0)
+
+    results = await asyncio.gather(
+        *(bucket.acquire(0, deadline=0) for _ in range(5)),
+        return_exceptions=True,
+    )
+
+    successes = [result for result in results if result == 0.0]
+    failures = [result for result in results if isinstance(result, RateLimitWaitTimeoutError)]
+    assert len(successes) == 2
+    assert len(failures) == 3
+    assert bucket.snapshot().requests_this_minute == 2
+    assert bucket.snapshot().requests_today == 2
+
+
+async def test_cancelled_waiter_does_not_corrupt_counts() -> None:
+    clock = Clock(NOW)
+    entered = asyncio.Event()
+
+    async def blocked_sleep(delay: float) -> None:
+        _ = delay
+        entered.set()
+        await asyncio.Future()
+
+    bucket = TokenBucket(rpm=1, rpd=0, tpm=0, clock=clock, sleep=blocked_sleep)
+    assert await bucket.try_reserve(0) is None
+
+    waiter = asyncio.create_task(bucket.acquire(0, deadline=60))
+    await asyncio.wait_for(entered.wait(), timeout=1.0)
+    waiter.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await waiter
+
+    assert bucket.snapshot().requests_this_minute == 1
+    assert bucket.snapshot().requests_today == 1
+
+    clock.now += timedelta(minutes=1)
+    assert await bucket.acquire(0, deadline=0) == 0.0
+    assert bucket.snapshot().requests_this_minute == 1
 
 
 def test_limiter_has_one_bucket_per_provider() -> None:

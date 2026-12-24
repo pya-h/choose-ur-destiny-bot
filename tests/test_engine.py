@@ -12,7 +12,13 @@ from destinies.llm.fake import fake_setup
 from destinies.llm.health import HealthRegistry
 from destinies.llm.ratelimit import RateLimiter
 from destinies.llm.router import LlmRouter, RouterConfig
-from destinies.llm.types import ChatRequest, StreamEvent, TextDelta
+from destinies.llm.types import (
+    ChatRequest,
+    StreamEvent,
+    StreamStatus,
+    StreamStatusKind,
+    TextDelta,
+)
 from destinies.story.engine import (
     EngineConfig,
     RetryUnavailableError,
@@ -155,6 +161,64 @@ async def test_opening_persists_one_narrator_row(repository: Repository) -> None
     turns = await repository.recent_turns(story.id, 10)
     assert len(turns) == 1
     assert turns[0].kind is TurnKind.OPENING
+    assert turns[0].text == prose
+    assert turns[0].meta_json is not None
+
+
+async def test_status_events_are_forwarded_but_never_saved_as_prose(
+    repository: Repository,
+) -> None:
+    prose = "Rain tapped the glass. Mara turned the brass key."
+    section = _section(prose)
+    events: list[StreamEvent] = []
+
+    class StatusClient(ScriptedClient):
+        async def stream_chat(
+            self, spec: ProviderSpec, model: str, request: ChatRequest
+        ) -> AsyncGenerator[StreamEvent, None]:
+            _ = spec, model
+            self.calls.append(request)
+            yield StreamStatus(
+                kind=StreamStatusKind.RATE_LIMITED,
+                provider=FAKE,
+                wait_seconds=2.0,
+            )
+            for chunk in _chunks(section):
+                yield TextDelta(chunk)
+
+    registry, _ = fake_setup()
+    client = StatusClient()
+    router = LlmRouter(
+        client=client,
+        registry=registry,
+        limiter=RateLimiter(registry.models),
+        health=HealthRegistry(),
+        config=RouterConfig(max_attempts=1),
+    )
+    engine = StoryEngine(
+        repository,
+        router,
+        EngineConfig(context_tokens=100_000),
+        clock=lambda: NOW,
+        new_id=lambda: "story-1",
+        new_cover_seed=lambda: 42,
+    )
+
+    async def sink(event: StreamEvent) -> None:
+        events.append(event)
+
+    result = await engine.start_story(_setup(), on_event=sink)
+
+    assert result.persisted is True
+    assert result.prose == prose
+    assert any(isinstance(event, StreamStatus) for event in events)
+    assert "DESTINY_META" not in "".join(
+        event.text for event in events if isinstance(event, TextDelta)
+    )
+    story = await repository.get_story(1, "story-1")
+    assert story is not None
+    turns = await repository.recent_turns(story.id, 10)
+    assert len(turns) == 1
     assert turns[0].text == prose
     assert turns[0].meta_json is not None
 

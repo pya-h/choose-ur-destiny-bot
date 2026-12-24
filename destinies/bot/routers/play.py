@@ -30,7 +30,7 @@ from destinies.bot.streaming import AiogramTransport, StreamConfig, StreamingMes
 from destinies.db.repository import Repository
 from destinies.llm.errors import DAILY_BUDGET_EXCEEDED_MESSAGE, REFUSAL_MESSAGE, LlmError
 from destinies.llm.parser import MetaStatus
-from destinies.llm.types import StreamEvent, TextDelta
+from destinies.llm.types import StreamEvent, StreamStatus, StreamStatusKind, TextDelta
 from destinies.story.achievements import achievement_for, evaluate_achievements, list_with_status
 from destinies.story.codex import render_codex
 from destinies.story.engine import (
@@ -229,6 +229,11 @@ async def _deliver(
         async def sink(event: StreamEvent) -> None:
             nonlocal last_event
             last_event = type(event).__name__
+            if isinstance(event, StreamStatus):
+                status_text = _status_message(translator, event)
+                if status_text:
+                    await streaming.status(status_text)
+                return
             if not isinstance(event, TextDelta):
                 return
             try:
@@ -781,6 +786,19 @@ async def _suggestions_for(engine: StoryEngine, user: User, story: Story) -> tup
             exc_info=True,
         )
         return ()
+
+
+def _status_message(translator: Translator, event: StreamStatus) -> str | None:
+    match event.kind:
+        case StreamStatusKind.QUEUED | StreamStatusKind.WAITING_CAPACITY:
+            return translator.t("status_queued")
+        case StreamStatusKind.RATE_LIMITED:
+            wait = event.wait_seconds if event.wait_seconds is not None else 1.0
+            seconds = max(1, min(60, round(wait)))
+            return translator.t("status_rate_limited", seconds=seconds)
+        case StreamStatusKind.RETRYING:
+            return translator.t("status_retrying")
+    return None
 
 
 def _message_of(callback: CallbackQuery) -> Message | None:

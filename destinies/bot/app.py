@@ -54,6 +54,7 @@ async def run_bot(settings: Settings | None = None) -> None:
         stream_sentences=settings.stream_sentences,
         stream_min_interval_seconds=settings.stream_min_interval_seconds,
         stream_max_interval_seconds=settings.stream_max_interval_seconds,
+        turn_timeout_seconds=settings.turn_timeout_seconds,
     )
     sessions = SessionRegistry()
 

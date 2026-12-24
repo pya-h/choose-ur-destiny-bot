@@ -202,7 +202,7 @@ async def _deliver(
         await message.answer(translator.t("still_writing"))
         return None
 
-    async with session.lock:
+    async with session.exclusive():
 
         def update_active_draft_id(draft_id: int | None) -> None:
             session.active_draft_id = draft_id
@@ -224,7 +224,11 @@ async def _deliver(
             ),
         )
 
+        last_event = "none"
+
         async def sink(event: StreamEvent) -> None:
+            nonlocal last_event
+            last_event = type(event).__name__
             if not isinstance(event, TextDelta):
                 return
             try:
@@ -240,53 +244,66 @@ async def _deliver(
         result: TurnResult | None = None
         footer: str | None = None
         reply_markup: InlineKeyboardMarkup | None = None
-        session.active = asyncio.current_task()
-        session.active_draft_id = None
         try:
             await streaming.start()
-            result = await run(sink)
-            if not result.finished:
-                reply_markup = turn_keyboard(translator)
-            if result.error is not None:
-                if result.error == DAILY_BUDGET_EXCEEDED_MESSAGE:
-                    footer = translator.t("daily_budget_exhausted")
-                elif result.error == REFUSAL_MESSAGE:
-                    footer = translator.t("refusal_footer")
-                else:
-                    footer = translator.t("error_footer")
-            elif result.meta.status is MetaStatus.INVALID:
-                reason = result.meta.reason
-                footer = (
-                    translator.t("invalid_action")
-                    if reason in {None, "", "invalid_action"}
-                    else reason
+            run_started_at = time.monotonic()
+            try:
+                async with asyncio.timeout(config.turn_timeout_seconds):
+                    result = await run(sink)
+            except TimeoutError:
+                logger.warning(
+                    "turn timed out",
+                    extra={
+                        "event": "turn_timeout",
+                        "user_id": user_id,
+                        "elapsed_seconds": round(time.monotonic() - run_started_at, 3),
+                        "last_event": last_event,
+                    },
                 )
-            elif result.fallback_from is not None and result.answering_model is not None:
-                # the model only matters to the player when it is not the one they expect
-                footer = " ".join(
-                    (
-                        translator.t("answering_model", model=str(result.answering_model)),
-                        translator.t("fallback_from", model=str(result.fallback_from)),
+                footer = translator.t("turn_timeout")
+            if result is not None:
+                if not result.finished:
+                    reply_markup = turn_keyboard(translator)
+                if result.error is not None:
+                    if result.error == DAILY_BUDGET_EXCEEDED_MESSAGE:
+                        footer = translator.t("daily_budget_exhausted")
+                    elif result.error == REFUSAL_MESSAGE:
+                        footer = translator.t("refusal_footer")
+                    else:
+                        footer = translator.t("error_footer")
+                elif result.meta.status is MetaStatus.INVALID:
+                    reason = result.meta.reason
+                    footer = (
+                        translator.t("invalid_action")
+                        if reason in {None, "", "invalid_action"}
+                        else reason
                     )
-                )
-            hero_state = state_from_json(result.story.state_json)
-            if (
-                result.persisted
-                and result.error is None
-                and result.meta.status is not MetaStatus.INVALID
-                and result.state_changed
-                and has_state(hero_state)
-            ):
-                state_line = compact_state_line(hero_state)
-                footer = f"{footer}\n{state_line}" if footer else state_line
-            if (
-                result.persisted
-                and result.error is None
-                and result.meta.status is not MetaStatus.INVALID
-                and result.meta.fate is not None
-            ):
-                fate_line = translator.t("fate_line", roll=result.meta.fate)
-                footer = f"{footer}\n{fate_line}" if footer else fate_line
+                elif result.fallback_from is not None and result.answering_model is not None:
+                    # the model only matters to the player when it is not the one they expect
+                    footer = " ".join(
+                        (
+                            translator.t("answering_model", model=str(result.answering_model)),
+                            translator.t("fallback_from", model=str(result.fallback_from)),
+                        )
+                    )
+                hero_state = state_from_json(result.story.state_json)
+                if (
+                    result.persisted
+                    and result.error is None
+                    and result.meta.status is not MetaStatus.INVALID
+                    and result.state_changed
+                    and has_state(hero_state)
+                ):
+                    state_line = compact_state_line(hero_state)
+                    footer = f"{footer}\n{state_line}" if footer else state_line
+                if (
+                    result.persisted
+                    and result.error is None
+                    and result.meta.status is not MetaStatus.INVALID
+                    and result.meta.fate is not None
+                ):
+                    fate_line = translator.t("fate_line", roll=result.meta.fate)
+                    footer = f"{footer}\n{fate_line}" if footer else fate_line
         except asyncio.CancelledError:
             footer = translator.t("stopped_footer")
             raise
@@ -297,8 +314,6 @@ async def _deliver(
             footer = translator.t("error_footer")
             raise
         finally:
-            session.active = None
-            session.active_draft_id = None
             await _finalize_quiet(
                 streaming,
                 final_text=result.prose if result is not None else None,
@@ -456,7 +471,7 @@ async def on_undo(
         await target.answer(translator.t("still_writing"))
         return
     # the lock keeps an undo from racing a generation that starts in the same window
-    async with session.lock:
+    async with session.exclusive():
         story = await repository.get_active_story(user.user_id)
         if story is None:
             await target.answer(translator.t("no_active_story"))
@@ -537,12 +552,12 @@ async def on_suggest(
     if session.lock.locked():
         await target.answer(translator.t("still_writing"))
         return
-    story = await repository.get_active_story(user.user_id)
+    story, suggestions = await _load_suggestions(repository, session, engine, user)
     if story is None:
         await target.answer(translator.t("no_active_story"))
         return
-    suggestions = await _suggestions_for(target, translator, engine, user, story)
     if not suggestions:
+        await target.answer(translator.t("error_generic"))
         return
     session.suggestions_story_id = story.id
     session.suggestions = suggestions
@@ -624,12 +639,16 @@ async def on_surprise(
     if session.lock.locked():
         await target.answer(translator.t("still_writing"))
         return
-    story = await repository.get_active_story(user.user_id)
+    story, suggestions = await _load_suggestions(repository, session, engine, user)
     if story is None:
         await target.answer(translator.t("no_active_story"))
         return
-    suggestions = await _suggestions_for(target, translator, engine, user, story)
     if not suggestions:
+        await target.answer(translator.t("error_generic"))
+        return
+    active = await repository.get_active_story(user.user_id)
+    if active is None or active.id != story.id or active.updated_at != story.updated_at:
+        await target.answer(translator.t("ns_stale"))
         return
     result = await run_action(
         message=target,
@@ -738,22 +757,30 @@ async def on_cancel_plain(callback: CallbackQuery, translator: Translator) -> No
         await target.answer(translator.t("ns_cancelled"))
 
 
-async def _suggestions_for(
-    target: Message, translator: Translator, engine: StoryEngine, user: User, story: Story
-) -> tuple[str, ...]:
-    """Ask for in-world ideas; the player gets a friendly note instead of an empty list."""
+async def _load_suggestions(
+    repository: Repository,
+    session: PlaySession,
+    engine: StoryEngine,
+    user: User,
+) -> tuple[Story | None, tuple[str, ...]]:
+    async with session.exclusive():
+        story = await repository.get_active_story(user.user_id)
+        if story is None:
+            return None, ()
+        return story, await _suggestions_for(engine, user, story)
+
+
+async def _suggestions_for(engine: StoryEngine, user: User, story: Story) -> tuple[str, ...]:
+    """Ask for in-world ideas; failures return an empty tuple for a friendly caller reply."""
     try:
-        suggestions = await engine.suggest(story, preferred=user.preferences.preferred)
+        return await engine.suggest(story, preferred=user.preferences.preferred)
     except LlmError:
         logger.warning(
             "suggest failed",
             extra={"event": "suggest_error", "user_id": user.user_id},
             exc_info=True,
         )
-        suggestions = ()
-    if not suggestions:
-        await target.answer(translator.t("error_generic"))
-    return suggestions
+        return ()
 
 
 def _message_of(callback: CallbackQuery) -> Message | None:

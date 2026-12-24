@@ -1,5 +1,6 @@
+import asyncio
 import logging
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, AsyncIterator
 
 import pytest
 
@@ -50,6 +51,69 @@ class ScriptedClient:
 
     async def probe(self, spec: ProviderSpec, model: str) -> None:
         return None
+
+
+class BlockingClient:
+    def __init__(self, modes: dict[str, str] | None = None) -> None:
+        self.modes = modes or {}
+        self.calls: list[tuple[str, str]] = []
+        self.closed: list[tuple[str, str]] = []
+
+    async def stream_chat(
+        self, spec: ProviderSpec, model: str, request: ChatRequest
+    ) -> AsyncGenerator[StreamEvent, None]:
+        _ = request
+        self.calls.append((spec.name, model))
+        mode = self.modes.get(spec.name, "text")
+        try:
+            if mode == "silent":
+                await asyncio.Event().wait()
+            elif mode == "stall":
+                yield TextDelta("partial")
+                await asyncio.Event().wait()
+            else:
+                yield TextDelta("ok")
+        finally:
+            self.closed.append((spec.name, model))
+
+    async def probe(self, spec: ProviderSpec, model: str) -> None:
+        return None
+
+
+class GateClient:
+    def __init__(self, started: asyncio.Event, release: asyncio.Event) -> None:
+        self.started = started
+        self.release = release
+        self.calls = 0
+        self.closed = 0
+
+    async def stream_chat(
+        self, spec: ProviderSpec, model: str, request: ChatRequest
+    ) -> AsyncGenerator[StreamEvent, None]:
+        _ = spec, model, request
+        self.calls += 1
+        call = self.calls
+        try:
+            if call == 1:
+                yield TextDelta("first")
+                self.started.set()
+                await self.release.wait()
+                yield TextDelta(" done")
+            else:
+                yield TextDelta(f"call{call}")
+        finally:
+            self.closed += 1
+
+    async def probe(self, spec: ProviderSpec, model: str) -> None:
+        return None
+
+
+async def _drain(router: LlmRouter) -> list[StreamEvent]:
+    return [event async for event in router.stream(REQUEST)]
+
+
+async def _drain_texts(stream: AsyncIterator[StreamEvent]) -> list[str]:
+    return [event.text async for event in stream if isinstance(event, TextDelta)]
 
 
 class Harness:
@@ -397,3 +461,101 @@ async def test_content_refusal_is_not_retried_or_fallen_back() -> None:
         await harness.collect()
 
     assert harness.client.calls == [("gemini", "gemini-model")]  # no retry, no fallback
+
+
+def _blocking_router(client: BlockingClient | GateClient, *, max_concurrent: int = 4) -> LlmRouter:
+    registry = registry_of(
+        {
+            "gemini": provider_spec("gemini"),
+            "groq": provider_spec("groq"),
+        }
+    )
+    return LlmRouter(
+        client=client,
+        registry=registry,
+        limiter=RateLimiter(registry.models),
+        health=HealthRegistry(),
+        config=RouterConfig(
+            max_attempts=1,
+            backoff_base_seconds=0.0,
+            backoff_max_seconds=0.0,
+            max_concurrent=max_concurrent,
+            first_token_timeout_seconds=0.02,
+            stream_idle_timeout_seconds=0.02,
+        ),
+        sleep=_noop_sleep,
+        rng=lambda: 0.0,
+    )
+
+
+async def test_silent_provider_times_out_at_first_token_and_falls_back() -> None:
+    client = BlockingClient({"gemini": "silent"})
+    router = _blocking_router(client)
+
+    events = await asyncio.wait_for(_drain(router), timeout=1.0)
+
+    assert client.calls == [("gemini", "gemini-model"), ("groq", "groq-model")]
+    assert ("gemini", "gemini-model") in client.closed
+    started = next(event for event in events if isinstance(event, StreamStarted))
+    assert started.provider == GROQ
+    texts = [event.text for event in events if isinstance(event, TextDelta)]
+    assert texts == ["ok"]
+
+
+async def test_stream_idle_timeout_after_text_does_not_fall_back() -> None:
+    client = BlockingClient({"gemini": "stall"})
+    router = _blocking_router(client)
+    received: list[StreamEvent] = []
+
+    async def drain() -> None:
+        async for event in router.stream(REQUEST):
+            received.append(event)
+
+    with pytest.raises(ProviderTimeoutError, match="stalled"):
+        await asyncio.wait_for(drain(), timeout=1.0)
+
+    assert client.calls == [("gemini", "gemini-model")]
+    assert [event.text for event in received if isinstance(event, TextDelta)] == ["partial"]
+
+
+async def test_cancelling_a_queued_turn_releases_the_semaphore_for_the_next_turn() -> None:
+    started = asyncio.Event()
+    release = asyncio.Event()
+    client = GateClient(started, release)
+    router = _blocking_router(client, max_concurrent=1)
+
+    async def collect() -> list[str]:
+        return await _drain_texts(router.stream(REQUEST))
+
+    first = asyncio.create_task(collect())
+    await asyncio.wait_for(started.wait(), timeout=1.0)
+    second = asyncio.create_task(collect())
+    await asyncio.sleep(0)
+    second.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await second
+
+    release.set()
+    assert await asyncio.wait_for(first, timeout=1.0) == ["first", " done"]
+    assert await asyncio.wait_for(collect(), timeout=1.0) == ["call2"]
+    assert client.calls == 2
+
+
+async def test_cancelling_mid_stream_releases_the_semaphore_for_the_next_turn() -> None:
+    started = asyncio.Event()
+    release = asyncio.Event()
+    client = GateClient(started, release)
+    router = _blocking_router(client, max_concurrent=1)
+
+    async def collect() -> list[str]:
+        return await _drain_texts(router.stream(REQUEST))
+
+    first = asyncio.create_task(collect())
+    await asyncio.wait_for(started.wait(), timeout=1.0)
+    first.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await first
+
+    assert await asyncio.wait_for(collect(), timeout=1.0) == ["call2"]
+    assert client.calls == 2
+    assert client.closed == 2

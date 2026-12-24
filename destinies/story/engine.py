@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import secrets
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, replace
@@ -425,9 +426,10 @@ class StoryEngine:
 
     async def _complete(self, request: ChatRequest, preferred: ProviderModel | None = None) -> str:
         chunks: list[str] = []
-        async for event in self._router.stream(request, preferred):
-            if isinstance(event, TextDelta):
-                chunks.append(event.text)
+        async with contextlib.aclosing(self._router.stream(request, preferred)) as events:
+            async for event in events:
+                if isinstance(event, TextDelta):
+                    chunks.append(event.text)
         return "".join(chunks)
 
     def _planner(self, story: Story) -> ContextPlanner:
@@ -483,17 +485,18 @@ class StoryEngine:
         answering: ProviderModel | None = None
         fallback_from: ProviderModel | None = None
         try:
-            async for event in self._router.stream(request, preferred):
-                if isinstance(event, StreamStarted):
-                    answering = event.provider
-                    fallback_from = event.fallback_from
-                    await on_event(event)
-                elif isinstance(event, TextDelta):
-                    visible = parser.feed(event.text)
-                    if visible:
-                        await on_event(TextDelta(visible))
-                else:
-                    await on_event(event)
+            async with contextlib.aclosing(self._router.stream(request, preferred)) as events:
+                async for event in events:
+                    if isinstance(event, StreamStarted):
+                        answering = event.provider
+                        fallback_from = event.fallback_from
+                        await on_event(event)
+                    elif isinstance(event, TextDelta):
+                        visible = parser.feed(event.text)
+                        if visible:
+                            await on_event(TextDelta(visible))
+                    else:
+                        await on_event(event)
         except ProviderRefusalError:
             return _Generation(parser.finalize(), answering, fallback_from, REFUSAL_MESSAGE)
         except ProviderHTTPError as error:

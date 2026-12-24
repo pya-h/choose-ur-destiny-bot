@@ -365,6 +365,80 @@ async def test_flood_control_waits_retry_after_and_retries(monkeypatch: pytest.M
     assert waits == [5, 5]
 
 
+async def test_flood_control_gives_up_after_the_attempt_cap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    waits: list[float] = []
+    attempts = 0
+
+    async def fake_sleep(delay: float) -> None:
+        waits.append(delay)
+
+    async def operation() -> str:
+        nonlocal attempts
+        attempts += 1
+        raise TelegramRetryAfter(
+            method=None,  # pyright: ignore[reportArgumentType]
+            message="slow down",
+            retry_after=5,
+        )
+
+    monkeypatch.setattr(asyncio, "sleep", fake_sleep)
+    with pytest.raises(TelegramRetryAfter):
+        await _retry(operation)
+    assert attempts == 3
+    assert waits == [5, 5]
+
+
+async def test_flood_control_gives_up_when_the_total_wait_would_exceed_the_cap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    waits: list[float] = []
+
+    async def fake_sleep(delay: float) -> None:
+        waits.append(delay)
+
+    async def operation() -> str:
+        raise TelegramRetryAfter(
+            method=None,  # pyright: ignore[reportArgumentType]
+            message="slow down",
+            retry_after=40,
+        )
+
+    monkeypatch.setattr(asyncio, "sleep", fake_sleep)
+    with pytest.raises(TelegramRetryAfter):
+        await _retry(operation)
+    assert waits == []
+
+
+async def test_aiogram_transport_propagates_a_bounded_flood_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class FloodingBot:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def send_message(self, **kwargs: object) -> object:
+            _ = kwargs
+            self.calls += 1
+            raise TelegramRetryAfter(
+                method=None,  # pyright: ignore[reportArgumentType]
+                message="slow down",
+                retry_after=1,
+            )
+
+    async def fake_sleep(delay: float) -> None:
+        return None
+
+    bot = FloodingBot()
+    monkeypatch.setattr(asyncio, "sleep", fake_sleep)
+    transport = AiogramTransport(cast("Bot", bot))
+
+    with pytest.raises(TelegramRetryAfter):
+        await transport.send_text(1, "hello")
+    assert bot.calls == 3
+
+
 async def test_not_modified_edit_is_ignored() -> None:
     class NotModifiedTransport(FakeTransport):
         async def edit_text(

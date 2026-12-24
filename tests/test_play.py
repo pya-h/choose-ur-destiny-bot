@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import logging
+from collections.abc import AsyncGenerator
 from dataclasses import replace
 from datetime import UTC, datetime
 from typing import cast
@@ -18,7 +21,8 @@ from destinies.bot.streaming import render_chunks
 from destinies.db.repository import Repository
 from destinies.llm.errors import ProviderStreamError
 from destinies.llm.parser import DestinyMeta, MetaStatus
-from destinies.llm.types import TextDelta
+from destinies.llm.router import LlmRouter
+from destinies.llm.types import ChatRequest, StreamEvent, TextDelta
 from destinies.story.engine import EngineConfig, StoryEngine, TurnResult
 from destinies.story.models import (
     POV,
@@ -781,6 +785,273 @@ async def test_failed_preview_edits_never_drop_the_section(monkeypatch: pytest.M
     assert len(fed) == 3
     assert result is not None
     assert result.persisted is True
+
+
+async def test_deliver_turn_timeout_finalizes_with_timeout_footer_and_unlocks(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    transport = FakeTransport()
+    _patch_transport(monkeypatch, transport)
+    message, _sent = make_message()
+    session = PlaySession()
+
+    async def run(sink: object) -> TurnResult:
+        await sink(TextDelta("Partial scene."))  # type: ignore[operator]
+        await asyncio.Future()
+        raise AssertionError("turn should have timed out")
+
+    with caplog.at_level(logging.WARNING, logger="destinies.bot.routers.play"):
+        result = await play._deliver(  # pyright: ignore[reportPrivateUsage]
+            message,
+            run,  # type: ignore[arg-type]
+            translator=TR,
+            session=session,
+            bot=cast("Bot", object()),
+            user_id=1,
+            config=PlayConfig(turn_timeout_seconds=0.02),
+            stream_mode=StreamMode.EDIT,
+        )
+
+    assert result is None
+    assert not session.lock.locked()
+    assert session.active is None
+    assert session.active_draft_id is None
+    rendered = render_chunks("Partial scene.\n\n" + TR.t("turn_timeout"))
+    assert transport.edits[-1] == rendered[-1]
+    record = next(
+        record for record in caplog.records if getattr(record, "event", None) == "turn_timeout"
+    )
+    assert getattr(record, "user_id", None) == 1
+    assert getattr(record, "last_event", None) == "TextDelta"
+    assert getattr(record, "elapsed_seconds", 0) >= 0
+
+    next_message, _ = make_message()
+
+    async def run_next(sink: object) -> TurnResult:
+        await sink(TextDelta("Next."))  # type: ignore[operator]
+        return _result()
+
+    next_result = await play._deliver(  # pyright: ignore[reportPrivateUsage]
+        next_message,
+        run_next,  # type: ignore[arg-type]
+        translator=TR,
+        session=session,
+        bot=cast("Bot", object()),
+        user_id=1,
+        stream_mode=StreamMode.EDIT,
+    )
+    assert next_result is not None
+
+
+async def test_deliver_timeout_leaves_the_story_unchanged(
+    repository: Repository, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await repository.upsert_user(1, "p", "P", NOW)
+    await repository.create_story(_story())
+    transport = FakeTransport()
+    _patch_transport(monkeypatch, transport)
+    message, _sent = make_message()
+
+    class StallingRouter:
+        def __init__(self) -> None:
+            self.calls = 0
+            self.closed = 0
+
+        async def stream(
+            self, request: ChatRequest, preferred: ProviderModel | None = None
+        ) -> AsyncGenerator[StreamEvent, None]:
+            _ = request, preferred
+            self.calls += 1
+            try:
+                if self.calls == 1:
+                    yield TextDelta("Partial")
+                    await asyncio.Future()
+                else:
+                    meta = json.dumps(
+                        {
+                            "status": "ongoing",
+                            "synopsis": "Mara opens the door.",
+                            "facts": [],
+                            "chapter": None,
+                            "title": None,
+                            "reason": None,
+                        }
+                    )
+                    yield TextDelta(f"The door opens.\n[[DESTINY_META]]\n{meta}\n[[/DESTINY_META]]")
+            finally:
+                self.closed += 1
+
+    router = StallingRouter()
+    engine = StoryEngine(
+        repository,
+        cast("LlmRouter", router),
+        EngineConfig(context_tokens=1_000),
+    )
+    story = await repository.get_active_story(1)
+    assert story is not None
+
+    async def run(sink: object) -> TurnResult:
+        return await engine.take_action(story, "I open the door.", on_event=sink)  # type: ignore[arg-type]
+
+    session = PlaySession()
+    result = await play._deliver(  # pyright: ignore[reportPrivateUsage]
+        message,
+        run,
+        translator=TR,
+        session=session,
+        bot=cast("Bot", object()),
+        user_id=1,
+        config=PlayConfig(turn_timeout_seconds=0.02),
+        stream_mode=StreamMode.EDIT,
+    )
+
+    assert result is None
+    assert router.closed == 1
+    stored = await repository.get_story(1, "s1")
+    assert stored is not None
+    assert stored.turn_count == 1
+    assert stored.word_count == 10
+    assert stored.updated_at == NOW
+    assert await repository.all_turns(story.id) == ()
+    assert not session.lock.locked()
+
+    next_message, _ = make_message()
+    next_result = await play._deliver(  # pyright: ignore[reportPrivateUsage]
+        next_message,
+        run,
+        translator=TR,
+        session=session,
+        bot=cast("Bot", object()),
+        user_id=1,
+        config=PlayConfig(turn_timeout_seconds=1.0),
+        stream_mode=StreamMode.EDIT,
+    )
+    assert next_result is not None
+    assert next_result.persisted is True
+    assert router.closed == 2
+    stored = await repository.get_story(1, "s1")
+    assert stored is not None
+    assert stored.turn_count == 2
+
+
+async def test_suggest_runs_under_lock_and_stop_cancels_it(repository: Repository) -> None:
+    await repository.upsert_user(1, "p", "P", NOW)
+    await repository.create_story(_story())
+    session = PlaySession()
+    message, _sent = make_message()
+    callback, _answered = make_callback(encode("turn", "suggest"), message=message)
+    started = asyncio.Event()
+    lock_seen: list[bool] = []
+    active_seen: list[bool] = []
+
+    class WaitingEngine:
+        async def suggest(
+            self, story: Story, *, preferred: ProviderModel | None = None
+        ) -> tuple[str, ...]:
+            _ = story, preferred
+            lock_seen.append(session.lock.locked())
+            active_seen.append(session.active is asyncio.current_task())
+            started.set()
+            await asyncio.Future()
+            return ()
+
+    task = asyncio.create_task(
+        play.on_suggest(
+            callback,
+            TR,
+            _user(),
+            repository,
+            cast("StoryEngine", WaitingEngine()),
+            session,
+        )
+    )
+    await asyncio.wait_for(started.wait(), timeout=1.0)
+
+    action_message, action_sent = make_message("I wait.")
+    await play.on_action(
+        action_message,
+        TR,
+        _user(),
+        repository,
+        session,
+        cast("StoryEngine", object()),
+        cast("Bot", object()),
+    )
+    assert [item["text"] for item in action_sent] == [TR.t("still_writing")]
+
+    stop_message, stop_sent = make_message("/stop")
+    await play.cmd_stop(stop_message, TR, cast(FSMContext, object()), session)
+
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert lock_seen == [True]
+    assert active_seen == [True]
+    assert not session.lock.locked()
+    assert session.active is None
+    assert stop_sent == []
+
+
+async def test_suggest_failure_replies_with_a_friendly_error(repository: Repository) -> None:
+    await repository.upsert_user(1, "p", "P", NOW)
+    await repository.create_story(_story())
+    message, sent = make_message()
+    callback, _answered = make_callback(encode("turn", "suggest"), message=message)
+
+    class FailingEngine:
+        async def suggest(
+            self, story: Story, *, preferred: ProviderModel | None = None
+        ) -> tuple[str, ...]:
+            _ = story, preferred
+            raise ProviderStreamError("fake", "down")
+
+    await play.on_suggest(
+        callback,
+        TR,
+        _user(),
+        repository,
+        cast("StoryEngine", FailingEngine()),
+        PlaySession(),
+    )
+
+    assert [item["text"] for item in sent] == [TR.t("error_generic")]
+
+
+async def test_surprise_releases_the_lock_before_running_the_action(
+    repository: Repository, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await repository.upsert_user(1, "p", "P", NOW)
+    await repository.create_story(_story())
+    session = PlaySession()
+    message, _sent = make_message()
+    callback, _answered = make_callback(encode("turn", "surprise"), message=message, user_id=1)
+
+    class SuggestingEngine:
+        async def suggest(
+            self, story: Story, *, preferred: ProviderModel | None = None
+        ) -> tuple[str, ...]:
+            _ = story, preferred
+            assert session.lock.locked()
+            return ("A bold move.",)
+
+    seen: dict[str, object] = {}
+
+    async def fake_run_action(**kwargs: object) -> None:
+        _ = kwargs
+        seen["locked"] = session.lock.locked()
+        seen["active"] = session.active
+
+    monkeypatch.setattr(play, "run_action", fake_run_action)
+    await play.on_surprise(
+        callback,
+        TR,
+        _user(),
+        repository,
+        session,
+        cast("StoryEngine", SuggestingEngine()),
+        cast("Bot", object()),
+    )
+
+    assert seen == {"locked": False, "active": None}
 
 
 async def test_retry_marks_group_chats_as_not_private(

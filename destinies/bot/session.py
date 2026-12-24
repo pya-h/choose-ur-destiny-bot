@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from dataclasses import dataclass, field
 from enum import StrEnum
 
@@ -93,6 +94,7 @@ class PlayConfig:
     stream_sentences: int = 2
     stream_min_interval_seconds: float = 1.0
     stream_max_interval_seconds: float = 3.0
+    turn_timeout_seconds: float = 60.0
 
     def __post_init__(self) -> None:
         if self.stream_sentences < 1:
@@ -101,6 +103,8 @@ class PlayConfig:
             raise ValueError("stream intervals must be positive")
         if self.stream_max_interval_seconds < self.stream_min_interval_seconds:
             raise ValueError("stream max interval must be at least the min interval")
+        if self.turn_timeout_seconds <= 0:
+            raise ValueError("turn timeout must be positive")
 
 
 DEFAULT_PLAY_CONFIG: PlayConfig = PlayConfig()
@@ -124,6 +128,17 @@ class PlaySession:
     @property
     def busy(self) -> bool:
         return self.lock.locked() or (self.active is not None and not self.active.done())
+
+    @contextlib.asynccontextmanager
+    async def exclusive(self) -> AsyncGenerator[None]:
+        async with self.lock:
+            self.active = asyncio.current_task()
+            self.active_draft_id = None
+            try:
+                yield
+            finally:
+                self.active = None
+                self.active_draft_id = None
 
 
 class SessionRegistry:

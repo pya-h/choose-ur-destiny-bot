@@ -181,6 +181,7 @@ class Settings(BaseSettings):
 
     max_concurrent_generations: int = Field(default=4, ge=1)
     per_user_cooldown_seconds: float = Field(default=2.0, ge=0)
+    turn_timeout_seconds: float = Field(default=60.0, ge=1)
     context_turns: int = Field(default=8, ge=1)
     max_output_tokens: int = Field(default=600, ge=1)
     daily_request_budget: int = Field(default=0, ge=0)
@@ -200,6 +201,8 @@ class Settings(BaseSettings):
     llm_backoff_base_seconds: float = Field(default=0.5, ge=0)
     llm_backoff_max_seconds: float = Field(default=8.0, ge=0)
     llm_total_timeout_seconds: float = Field(default=180.0, gt=0)
+    llm_first_token_timeout_seconds: float = Field(default=20.0, gt=0)
+    llm_stream_idle_timeout_seconds: float = Field(default=20.0, gt=0)
     llm_connect_timeout_seconds: float = Field(default=10.0, gt=0)
     llm_read_timeout_seconds: float = Field(default=120.0, gt=0)
     health_cache_seconds: float = Field(default=600.0, ge=0)

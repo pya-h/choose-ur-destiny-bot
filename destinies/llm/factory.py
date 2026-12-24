@@ -27,6 +27,8 @@ def router_config(settings: Settings) -> RouterConfig:
         backoff_base_seconds=settings.llm_backoff_base_seconds,
         backoff_max_seconds=settings.llm_backoff_max_seconds,
         max_concurrent=settings.max_concurrent_generations,
+        first_token_timeout_seconds=settings.llm_first_token_timeout_seconds,
+        stream_idle_timeout_seconds=settings.llm_stream_idle_timeout_seconds,
     )
 
 

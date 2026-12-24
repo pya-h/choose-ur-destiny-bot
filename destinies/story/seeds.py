@@ -37,8 +37,41 @@ _GENRE_VALUES = tuple(genre.value for genre in all_genres())
 _TONE_VALUES = tuple(tone.value for tone in Tone)
 _DIFFICULTY_VALUES = tuple(difficulty.value for difficulty in Difficulty)
 _LENGTH_VALUES = tuple(length.value for length in SectionLength)
-_LEGACY_GENRE_VALUES = _GENRE_VALUES[:12]
-_LEGACY_TONE_VALUES = ("balanced", "cinematic", "dark", "light", "mysterious", "epic")
+# keep these frozen to reproduce setup links created before the seed layout changed
+_LEGACY_GENRE_VALUES = (
+    "fantasy",
+    "science_fiction",
+    "mystery",
+    "horror",
+    "historical",
+    "romance",
+    "adventure",
+    "cyberpunk",
+    "western",
+    "supernatural",
+    "comedy",
+    "literary",
+    "thriller",
+    "dystopian",
+    "slice_of_life",
+    "fairy_tale",
+    "steampunk",
+    "post_apocalyptic",
+)
+_LEGACY_TONE_VALUES = (
+    "balanced",
+    "cinematic",
+    "dark",
+    "light",
+    "mysterious",
+    "epic",
+    "friendly",
+    "conversational",
+    "literary",
+    "romantic",
+    "satirical",
+    "surreal",
+)
 _LEGACY_LENGTH_VALUES = ("short", "balanced", "long")
 
 
@@ -255,8 +288,7 @@ def _needs_hash(setup: SeedSetup) -> bool:
 
 def _legacy_seed_code(setup: SeedSetup) -> str | None:
     if (
-        setup.genre not in _LEGACY_GENRE_VALUES
-        or setup.tone.value not in _LEGACY_TONE_VALUES
+        setup.tone.value not in _LEGACY_TONE_VALUES
         or setup.section_length.value not in _LEGACY_LENGTH_VALUES
         or setup.survival
         or setup.inventory
@@ -269,7 +301,10 @@ def _legacy_seed_code(setup: SeedSetup) -> str | None:
         if setup.premise in RANDOM_PREMISES
         else (12 if setup.premise is None else 13)
     )
-    value = _LEGACY_GENRE_VALUES.index(setup.genre)
+    genre_index = (
+        _LEGACY_GENRE_VALUES.index(setup.genre) if setup.genre in _LEGACY_GENRE_VALUES else 15
+    )
+    value = genre_index
     value = (value << 1) | (0 if setup.pov is POV.FIRST else 1)
     value = (value << 3) | _LEGACY_TONE_VALUES.index(setup.tone.value)
     value = (value << 2) | _DIFFICULTY_VALUES.index(setup.difficulty.value)

@@ -211,27 +211,36 @@ async def test_invalid_or_tampered_codes_are_rejected(repository: Repository) ->
 
 
 async def test_legacy_seed_payloads_remain_resolvable(repository: Repository) -> None:
-    setup = _setup(premise=RANDOM_PREMISES[0], tone=Tone.MYSTERIOUS)
-    code = _legacy_seed_code(setup)
-    assert code is not None
-    legacy_json = json.dumps(
-        {
-            "genre": setup.genre,
-            "premise": setup.premise,
-            "protagonist": setup.protagonist,
-            "pov": setup.pov.value,
-            "tone": setup.tone.value,
-            "difficulty": setup.difficulty.value,
-            "section_length": setup.section_length.value,
-            "fate_dice": setup.fate_dice,
-        },
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
+    cases = (
+        (_setup(premise=RANDOM_PREMISES[0], tone=Tone.MYSTERIOUS), "ABMVA"),
+        (_setup(genre="post_apocalyptic", premise=None, tone=Tone.SURREAL), "AI3VY"),
+        (
+            _setup(genre="noir pulp", premise="A custom premise.", tone=Tone.FRIENDLY),
+            "AH6V2PRER23NB",
+        ),
     )
-    await repository.save_seed_code(code, legacy_json, created_at=NOW)
+    for setup, expected_code in cases:
+        code = _legacy_seed_code(setup)
+        assert code is not None
+        assert code == expected_code
+        legacy_json = json.dumps(
+            {
+                "genre": setup.genre,
+                "premise": setup.premise,
+                "protagonist": setup.protagonist,
+                "pov": setup.pov.value,
+                "tone": setup.tone.value,
+                "difficulty": setup.difficulty.value,
+                "section_length": setup.section_length.value,
+                "fate_dice": setup.fate_dice,
+            },
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+        await repository.save_seed_code(code, legacy_json, created_at=NOW)
 
-    assert await resolve_seed(repository, f"{SEED_PREFIX}{code}") == setup
+        assert await resolve_seed(repository, f"{SEED_PREFIX}{code}") == setup
 
 
 async def test_confirm_card_shows_a_link_that_resolves_to_the_same_setup(

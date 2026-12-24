@@ -208,6 +208,7 @@ class Settings(BaseSettings):
     llm_connect_timeout_seconds: float = Field(default=10.0, gt=0)
     llm_read_timeout_seconds: float = Field(default=120.0, gt=0)
     health_cache_seconds: float = Field(default=600.0, ge=0)
+    health_unreachable_cooldown_seconds: float = Field(default=20.0, ge=1)
     health_probe_timeout_seconds: float = Field(default=10.0, gt=0)
 
     @model_validator(mode="after")

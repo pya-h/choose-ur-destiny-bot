@@ -42,6 +42,7 @@ class TokenUsage:
 class StreamStarted:
     provider: ProviderModel
     fallback_from: ProviderModel | None
+    queue_wait_ms: int = 0
 
 
 @dataclass(frozen=True, slots=True)

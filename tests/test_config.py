@@ -21,6 +21,12 @@ def test_defaults() -> None:
     assert settings.database_path.name == "destinies.db"
     assert settings.max_output_tokens == 600
     assert settings.ollama_models == []
+    assert settings.health_unreachable_cooldown_seconds == 20.0
+
+
+def test_unreachable_cooldown_must_be_positive() -> None:
+    with pytest.raises(ValidationError):
+        settings_with(health_unreachable_cooldown_seconds=0)
 
 
 def test_stream_maximum_interval_must_not_precede_minimum() -> None:

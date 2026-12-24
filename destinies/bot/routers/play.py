@@ -45,6 +45,7 @@ from destinies.story.models import ProviderModel, Story, StorySetup, StreamMode,
 from destinies.story.seeds import seed_link_for_story
 from destinies.story.state import compact_state_line, has_state, state_from_json
 from destinies.story.text import MAX_ACTION_LENGTH, has_control_characters
+from destinies.timing import Stopwatch
 
 logger = logging.getLogger(__name__)
 
@@ -249,24 +250,29 @@ async def _deliver(
         result: TurnResult | None = None
         footer: str | None = None
         reply_markup: InlineKeyboardMarkup | None = None
+        outcome = "ok"
+        turn_watch = Stopwatch()
         try:
             await streaming.start()
-            run_started_at = time.monotonic()
+            run_watch = Stopwatch()
             try:
                 async with asyncio.timeout(config.turn_timeout_seconds):
                     result = await run(sink)
             except TimeoutError:
+                outcome = "timeout"
                 logger.warning(
                     "turn timed out",
                     extra={
                         "event": "turn_timeout",
                         "user_id": user_id,
-                        "elapsed_seconds": round(time.monotonic() - run_started_at, 3),
+                        "elapsed_seconds": round(run_watch.elapsed_ms() / 1000, 3),
                         "last_event": last_event,
                     },
                 )
                 footer = translator.t("turn_timeout")
             if result is not None:
+                if result.error is not None:
+                    outcome = "error"
                 if not result.finished:
                     reply_markup = turn_keyboard(translator)
                 if result.error is not None:
@@ -310,21 +316,33 @@ async def _deliver(
                     fate_line = translator.t("fate_line", roll=result.meta.fate)
                     footer = f"{footer}\n{fate_line}" if footer else fate_line
         except asyncio.CancelledError:
+            outcome = "cancelled"
             footer = translator.t("stopped_footer")
             raise
         except Exception:
+            outcome = "error"
             logger.exception(
                 "generation failed", extra={"event": "generation_error", "user_id": user_id}
             )
             footer = translator.t("error_footer")
             raise
         finally:
-            await _finalize_quiet(
-                streaming,
-                final_text=result.prose if result is not None else None,
-                footer=footer,
-                reply_markup=reply_markup,
-            )
+            finalize_watch = Stopwatch()
+            try:
+                await _finalize_quiet(
+                    streaming,
+                    final_text=result.prose if result is not None else None,
+                    footer=footer,
+                    reply_markup=reply_markup,
+                )
+            finally:
+                _log_turn_finished(
+                    user_id=user_id,
+                    outcome=outcome,
+                    result=result,
+                    duration_ms=turn_watch.elapsed_ms(),
+                    finalize_ms=finalize_watch.elapsed_ms(),
+                )
 
         if result is not None and result.finished:
             await send_ending_card(
@@ -340,6 +358,32 @@ async def _deliver(
         elif result is not None and result.persisted:
             await enter_mode(message, translator, session, ChatMode.PLAYING)
         return result
+
+
+def _log_turn_finished(
+    *,
+    user_id: int,
+    outcome: str,
+    result: TurnResult | None,
+    duration_ms: int,
+    finalize_ms: int,
+) -> None:
+    answering = result.answering_model if result is not None else None
+    logger.log(
+        logging.INFO if outcome == "ok" else logging.WARNING,
+        "turn finished",
+        extra={
+            "event": "turn_finished",
+            "user_id": user_id,
+            "persisted": result.persisted if result is not None else False,
+            "outcome": outcome,
+            "duration_ms": duration_ms,
+            "finalize_ms": finalize_ms,
+            "queue_wait_ms": result.queue_wait_ms if result is not None else None,
+            "provider": answering.provider if answering is not None else None,
+            "model": answering.model if answering is not None else None,
+        },
+    )
 
 
 async def _finalize_quiet(

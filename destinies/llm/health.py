@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Sequence
+import contextlib
+import logging
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import StrEnum
@@ -13,6 +15,10 @@ from destinies.llm.client import LlmClient
 from destinies.llm.errors import LlmError, ProviderHTTPError
 from destinies.story.models import ProviderModel
 from destinies.timeutil import utc_now
+
+logger = logging.getLogger(__name__)
+
+_MIN_REFRESH_INTERVAL_SECONDS = 1.0
 
 
 class HealthStatus(StrEnum):
@@ -39,10 +45,13 @@ class HealthRegistry:
         clock: Callable[[], datetime] = utc_now,
         ttl_seconds: float = 600.0,
         cooldown_seconds: float = 60.0,
+        unreachable_cooldown_seconds: float = 20.0,
     ) -> None:
         self._clock = clock
         self._ttl_seconds = ttl_seconds
         self._cooldown_seconds = cooldown_seconds
+        self._unreachable_cooldown_seconds = max(0.0, unreachable_cooldown_seconds)
+        self._refresh_lock = asyncio.Lock()
         self._states: dict[ProviderModel, ModelHealth] = {}
 
     def state(self, ref: ProviderModel) -> ModelHealth:
@@ -57,7 +66,9 @@ class HealthRegistry:
         state = self.state(ref)
         if state.status is HealthStatus.UNAUTHORIZED:
             return False
-        if state.status is HealthStatus.COOLDOWN and state.retry_at is not None:
+        if state.status in {HealthStatus.COOLDOWN, HealthStatus.UNREACHABLE}:
+            if state.retry_at is None:
+                return False
             return (now or self._clock()) >= state.retry_at
         return True
 
@@ -101,7 +112,7 @@ class HealthRegistry:
                 status=HealthStatus.UNREACHABLE,
                 checked_at=now,
                 detail=str(error),
-                retry_at=None,
+                retry_at=now + timedelta(seconds=self._unreachable_cooldown_seconds),
             )
         )
 
@@ -111,6 +122,16 @@ class HealthRegistry:
         models: Sequence[RegisteredModel],
         *,
         force: bool = False,
+    ) -> tuple[ModelHealth, ...]:
+        async with self._refresh_lock:
+            return await self._refresh_locked(client, models, force=force)
+
+    async def _refresh_locked(
+        self,
+        client: LlmClient,
+        models: Sequence[RegisteredModel],
+        *,
+        force: bool,
     ) -> tuple[ModelHealth, ...]:
         now = self._clock()
         states: list[ModelHealth | None] = [None] * len(models)
@@ -137,6 +158,49 @@ class HealthRegistry:
     def _store(self, state: ModelHealth) -> ModelHealth:
         self._states[state.ref] = state
         return state
+
+
+class HealthRefreshScheduler:
+    """Refresh provider health in the background without overlapping probes."""
+
+    def __init__(
+        self,
+        health: HealthRegistry,
+        client: LlmClient,
+        models: Sequence[RegisteredModel],
+        *,
+        interval_seconds: float,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+    ) -> None:
+        self._health = health
+        self._client = client
+        self._models = tuple(models)
+        self._interval_seconds = max(_MIN_REFRESH_INTERVAL_SECONDS, interval_seconds)
+        self._sleep = sleep
+        self._task: asyncio.Task[None] | None = None
+
+    async def start(self) -> None:
+        if self._task is None or self._task.done():
+            self._task = asyncio.create_task(self._loop())
+
+    async def stop(self) -> None:
+        if self._task is not None:
+            self._task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._task
+            self._task = None
+
+    async def _loop(self) -> None:
+        while True:
+            try:
+                await self._health.refresh(self._client, self._models)
+            except Exception:
+                logger.warning(
+                    "health refresh failed",
+                    extra={"event": "health_refresh_failed"},
+                    exc_info=True,
+                )
+            await self._sleep(self._interval_seconds)
 
 
 def _is_fresh(state: ModelHealth, now: datetime, ttl_seconds: float) -> bool:

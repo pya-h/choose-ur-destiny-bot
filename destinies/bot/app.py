@@ -27,6 +27,7 @@ from destinies.db.connection import Database
 from destinies.db.migrations import apply_migrations
 from destinies.db.repository import Repository
 from destinies.llm.factory import LlmStack, build_stack, engine_config
+from destinies.llm.health import HealthRefreshScheduler
 from destinies.logging_setup import setup_logging
 from destinies.story.engine import StoryEngine
 
@@ -63,6 +64,12 @@ async def run_bot(settings: Settings | None = None) -> None:
     digest_scheduler = WeeklyDigestScheduler(
         repository, bot, send_spacing_seconds=SEND_SPACING_SECONDS
     )
+    health_scheduler = HealthRefreshScheduler(
+        llm.health,
+        llm.client,
+        llm.registry.models,
+        interval_seconds=settings.health_cache_seconds,
+    )
     try:
         await bot.delete_webhook(drop_pending_updates=settings.drop_pending_updates)
         bot_username = settings.telegram_bot_username or (await bot.me()).username or ""
@@ -78,6 +85,7 @@ async def run_bot(settings: Settings | None = None) -> None:
         await onboarding.set_command_menu_button(bot)
         await digest_scheduler.start()
         await llm.health.refresh(llm.client, llm.registry.models)
+        await health_scheduler.start()
         logger.info("bot starting", extra={"event": "bot_start"})
         await dispatcher.start_polling(  # pyright: ignore[reportUnknownMemberType]  # aiogram **kwargs: Any
             bot,
@@ -87,6 +95,7 @@ async def run_bot(settings: Settings | None = None) -> None:
             tasks_shutdown_timeout=5.0,
         )
     finally:
+        await health_scheduler.stop()
         await digest_scheduler.stop()
         await sessions.cancel_active()
         await bot.session.close()

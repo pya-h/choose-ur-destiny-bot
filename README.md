@@ -135,7 +135,8 @@ important ones; `.env.example` documents every variable:
 | `STREAM_MIN_INTERVAL_SECONDS` / `STREAM_MAX_INTERVAL_SECONDS` | `1.0` / `3.0` | Minimum and forced update intervals |
 | `LLM_MAX_ATTEMPTS` / `LLM_*_TIMEOUT_SECONDS` | see `.env.example` | Retries, backoff and timeouts |
 | `LLM_MAX_QUEUE_WAIT_SECONDS` / `LLM_RATE_LIMIT_RETRIES` | `30` / `2` | Rate-limit wait budget and per-attempt 429 retries |
-| `HEALTH_CACHE_SECONDS` / `HEALTH_PROBE_TIMEOUT_SECONDS` | `600` / `10` | Health probe cache and timeout |
+| `HEALTH_CACHE_SECONDS` / `HEALTH_PROBE_TIMEOUT_SECONDS` | `600` / `10` | Background health probe interval/cache and probe timeout |
+| `HEALTH_UNREACHABLE_COOLDOWN_SECONDS` | `20` | How long timeout/5xx providers are skipped before retrying |
 | `DROP_PENDING_UPDATES` | `false` | Drop queued updates on startup |
 | `LLM_EXTRA_BODY_JSON` / `LLM_LIMITS_JSON` | empty | Per-provider request fields / limits overrides |
 

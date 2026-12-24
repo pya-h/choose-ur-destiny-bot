@@ -7,6 +7,7 @@ import contextlib
 import logging
 import math
 import random
+import time
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
@@ -36,6 +37,7 @@ from destinies.llm.types import (
 )
 from destinies.story.models import ProviderModel
 from destinies.timeutil import utc_now
+from destinies.timing import elapsed_ms
 
 logger = logging.getLogger(__name__)
 
@@ -67,6 +69,7 @@ class LlmRouter:
         rng: Callable[[], float] = random.random,
         daily_budget: int = 0,
         clock: Callable[[], datetime] = utc_now,
+        monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
         self._client = client
         self._registry = registry
@@ -78,6 +81,7 @@ class LlmRouter:
         self._semaphore = asyncio.Semaphore(config.max_concurrent)
         self._daily_budget = max(0, daily_budget)
         self._clock = clock
+        self._monotonic = monotonic
         self._budget_day: str = ""
         self._day_requests = 0
 
@@ -96,6 +100,7 @@ class LlmRouter:
         candidates = self._candidates(preferred)
         failures: list[str] = []
         loop = asyncio.get_running_loop()
+        queue_wait_seconds = 0.0
         for index, registered in enumerate(candidates):
             ref = registered.ref
             rate_limit_retries = 0
@@ -108,12 +113,14 @@ class LlmRouter:
                     and rate_limit_retries < self._config.max_rate_limit_retries
                 ):
                     rate_limit_retries += 1
+                    wait_started_at = self._monotonic()
                     yield StreamStatus(
                         kind=StreamStatusKind.RATE_LIMITED,
                         provider=ref,
                         wait_seconds=wait,
                     )
                     await self._sleep(wait)
+                    queue_wait_seconds += max(0.0, self._monotonic() - wait_started_at)
                     if not self._health.is_usable(ref):
                         failures.append(f"{ref}: marked unavailable")
                         continue
@@ -131,19 +138,28 @@ class LlmRouter:
                 continue
 
             attempt = 1
+            call_number = 0
             while attempt <= self._config.max_attempts:
+                call_number += 1
+                acquire_started_at = self._monotonic()
                 try:
                     async for status in self._acquire_rate(bucket, estimated, ref):
                         yield status
                 except RateLimitWaitTimeoutError as error:
+                    queue_wait_seconds += max(0.0, self._monotonic() - acquire_started_at)
                     failures.append(f"{ref}: {error.reason}")
                     break
+                else:
+                    queue_wait_seconds += max(0.0, self._monotonic() - acquire_started_at)
 
                 started = False
                 usage_recorded = False
                 succeeded = False
                 chars = 0
-                first_token_deadline = loop.time() + self._config.first_token_timeout_seconds
+                ttft_ms: int | None = None
+                attempt_started_at: float | None = None
+                queue_wait_ms: int | None = None
+                capacity_started_at = self._monotonic()
                 try:
                     if self._semaphore.locked():
                         yield StreamStatus(
@@ -152,6 +168,12 @@ class LlmRouter:
                             wait_seconds=None,
                         )
                     async with self._semaphore:
+                        queue_wait_seconds += max(0.0, self._monotonic() - capacity_started_at)
+                        queue_wait_ms = round(queue_wait_seconds * 1000)
+                        attempt_started_at = self._monotonic()
+                        first_token_deadline = (
+                            loop.time() + self._config.first_token_timeout_seconds
+                        )
                         stream = self._client.stream_chat(registered.spec, ref.model, request)
                         async with contextlib.aclosing(stream):
                             while True:
@@ -178,6 +200,9 @@ class LlmRouter:
                                     chars += len(event.text)
                                     if not started:
                                         started = True
+                                        ttft_ms = elapsed_ms(
+                                            attempt_started_at, clock=self._monotonic
+                                        )
                                         yield StreamStarted(
                                             provider=ref,
                                             fallback_from=(
@@ -185,6 +210,7 @@ class LlmRouter:
                                                 if preferred is not None and ref != preferred
                                                 else None
                                             ),
+                                            queue_wait_ms=queue_wait_ms,
                                         )
                                 elif (
                                     isinstance(event, UsageReport)
@@ -199,6 +225,14 @@ class LlmRouter:
                         raise ProviderStreamError(ref.provider, "provider returned no text")
                     succeeded = True
                     self._health.mark_healthy(ref)
+                    self._log_attempt(
+                        ref=ref,
+                        attempt=call_number,
+                        outcome="ok",
+                        queue_wait_ms=queue_wait_ms,
+                        ttft_ms=ttft_ms,
+                        started_at=attempt_started_at,
+                    )
                     logger.info(
                         "turn streamed",
                         extra={
@@ -210,7 +244,29 @@ class LlmRouter:
                     )
                     return
 
+                except asyncio.CancelledError as error:
+                    if attempt_started_at is not None:
+                        self._log_attempt(
+                            ref=ref,
+                            attempt=call_number,
+                            outcome="cancelled",
+                            queue_wait_ms=queue_wait_ms,
+                            ttft_ms=ttft_ms,
+                            started_at=attempt_started_at,
+                            error=error,
+                        )
+                    raise
+
                 except ProviderHTTPError as error:
+                    self._log_attempt(
+                        ref=ref,
+                        attempt=call_number,
+                        outcome="http_error",
+                        queue_wait_ms=queue_wait_ms,
+                        ttft_ms=ttft_ms,
+                        started_at=attempt_started_at,
+                        error=error,
+                    )
                     self._health.record_error(ref, error)
                     failures.append(f"{ref}: HTTP {error.status}")
                     if error.fallback_blocked or started:
@@ -233,30 +289,54 @@ class LlmRouter:
                             )
                             break
                         rate_limit_retries += 1
+                        wait_started_at = self._monotonic()
                         yield StreamStatus(
                             kind=StreamStatusKind.RATE_LIMITED,
                             provider=ref,
                             wait_seconds=wait,
                         )
                         await self._sleep(wait)
+                        queue_wait_seconds += max(0.0, self._monotonic() - wait_started_at)
                         continue
                     if not error.retryable or attempt >= self._config.max_attempts:
                         break
                     wait = self._backoff(attempt)
+                    wait_started_at = self._monotonic()
                     yield StreamStatus(
                         kind=StreamStatusKind.RETRYING,
                         provider=ref,
                         wait_seconds=wait,
                     )
                     await self._sleep(wait)
+                    queue_wait_seconds += max(0.0, self._monotonic() - wait_started_at)
                     attempt += 1
                     continue
 
-                except ProviderRefusalError:
+                except ProviderRefusalError as error:
+                    self._log_attempt(
+                        ref=ref,
+                        attempt=call_number,
+                        outcome="refusal",
+                        queue_wait_ms=queue_wait_ms,
+                        ttft_ms=ttft_ms,
+                        started_at=attempt_started_at,
+                        error=error,
+                    )
                     # a content refusal will fail on every provider; never retry or fall back
                     raise
 
                 except (ProviderTimeoutError, ProviderStreamError) as error:
+                    self._log_attempt(
+                        ref=ref,
+                        attempt=call_number,
+                        outcome=(
+                            "timeout" if isinstance(error, ProviderTimeoutError) else "stream_error"
+                        ),
+                        queue_wait_ms=queue_wait_ms,
+                        ttft_ms=ttft_ms,
+                        started_at=attempt_started_at,
+                        error=error,
+                    )
                     self._health.record_error(ref, error)
                     failures.append(f"{ref}: {error.message}")
                     if started:
@@ -264,9 +344,24 @@ class LlmRouter:
                     if attempt >= self._config.max_attempts:
                         break
                     wait = self._backoff(attempt)
+                    wait_started_at = self._monotonic()
                     await self._sleep(wait)
+                    queue_wait_seconds += max(0.0, self._monotonic() - wait_started_at)
                     attempt += 1
                     continue
+
+                except Exception as error:
+                    if attempt_started_at is not None:
+                        self._log_attempt(
+                            ref=ref,
+                            attempt=call_number,
+                            outcome="error",
+                            queue_wait_ms=queue_wait_ms,
+                            ttft_ms=ttft_ms,
+                            started_at=attempt_started_at,
+                            error=error,
+                        )
+                    raise
 
                 finally:
                     if not usage_recorded and not succeeded:
@@ -301,6 +396,37 @@ class LlmRouter:
             )
             await bucket.sleep(blocked.wait_seconds)
             waited += blocked.wait_seconds
+
+    def _log_attempt(
+        self,
+        *,
+        ref: ProviderModel,
+        attempt: int,
+        outcome: str,
+        queue_wait_ms: int | None,
+        ttft_ms: int | None,
+        started_at: float | None,
+        error: BaseException | None = None,
+    ) -> None:
+        status = error.status if isinstance(error, ProviderHTTPError) else None
+        logger.log(
+            logging.INFO if outcome == "ok" else logging.WARNING,
+            "llm attempt",
+            extra={
+                "event": "llm_attempt",
+                "provider": ref.provider,
+                "model": ref.model,
+                "attempt": attempt,
+                "outcome": outcome,
+                "queue_wait_ms": queue_wait_ms if queue_wait_ms is not None else 0,
+                "ttft_ms": ttft_ms,
+                "duration_ms": (
+                    elapsed_ms(started_at, clock=self._monotonic) if started_at is not None else 0
+                ),
+                "status": status,
+                "error_kind": type(error).__name__ if error is not None else None,
+            },
+        )
 
     def _has_usable_candidate(self, candidates: tuple[RegisteredModel, ...]) -> bool:
         return any(self._health.is_usable(item.ref) for item in candidates)

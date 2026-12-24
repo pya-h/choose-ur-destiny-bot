@@ -861,3 +861,174 @@ async def test_cancelling_mid_stream_releases_the_semaphore_for_the_next_turn() 
     assert await asyncio.wait_for(collect(), timeout=1.0) == ["call2"]
     assert client.calls == 2
     assert client.closed == 2
+
+
+async def test_unreachable_provider_is_skipped_then_recovers_after_refresh(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    now = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+
+    def clock() -> datetime:
+        return now
+
+    registry = registry_of(
+        {
+            "gemini": provider_spec("gemini"),
+            "groq": provider_spec("groq"),
+        }
+    )
+    client = ScriptedClient(
+        {
+            "gemini": [[text("gemini back")]],
+            "groq": [[text("ok")]],
+        }
+    )
+    health = HealthRegistry(clock=clock, ttl_seconds=10, unreachable_cooldown_seconds=20)
+    health.record_error(GEMINI, ProviderTimeoutError("gemini", "timed out"))
+    router = LlmRouter(
+        client=client,
+        registry=registry,
+        limiter=RateLimiter(registry.models, clock=clock),
+        health=health,
+        config=RouterConfig(
+            max_attempts=1,
+            backoff_base_seconds=0.0,
+            backoff_max_seconds=0.0,
+        ),
+        sleep=_noop_sleep,
+        rng=lambda: 0.0,
+        clock=clock,
+    )
+
+    await _drain(router)
+    assert client.calls == [("groq", "groq-model")]
+    assert health.state(GEMINI).status is HealthStatus.UNREACHABLE
+
+    now += timedelta(seconds=19)
+    await _drain(router)
+    assert client.calls == [("groq", "groq-model"), ("groq", "groq-model")]
+
+    now += timedelta(seconds=2)
+    await health.refresh(client, registry.models)
+    with caplog.at_level(logging.INFO, logger="destinies.llm.router"):
+        events = await _drain(router)
+
+    assert client.calls[-1] == ("gemini", "gemini-model")
+    assert health.state(GEMINI).status is HealthStatus.HEALTHY
+    assert [event.text for event in events if isinstance(event, TextDelta)] == ["gemini back"]
+    attempt = next(
+        record
+        for record in reversed(caplog.records)
+        if getattr(record, "event", None) == "llm_attempt"
+    )
+    assert getattr(attempt, "provider", None) == "gemini"
+    assert getattr(attempt, "model", None) == "gemini-model"
+    assert getattr(attempt, "attempt", None) == 1
+    assert getattr(attempt, "outcome", None) == "ok"
+    assert getattr(attempt, "queue_wait_ms", -1) >= 0
+    assert getattr(attempt, "ttft_ms", None) is not None
+    assert getattr(attempt, "duration_ms", -1) >= 0
+    assert getattr(attempt, "status", "missing") is None
+    assert getattr(attempt, "error_kind", "missing") is None
+
+
+async def test_llm_attempt_logs_error_fields_without_provider_secret(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    secret = "sk-test-secret-value-12345"
+    harness = Harness(
+        {
+            "gemini": [
+                [ProviderHTTPError("gemini", 500, f"upstream failed api_key={secret}")],
+                [text("ok")],
+            ],
+        },
+        max_attempts=2,
+    )
+
+    with caplog.at_level(logging.INFO, logger="destinies.llm.router"):
+        await harness.collect()
+
+    attempts = [
+        record for record in caplog.records if getattr(record, "event", None) == "llm_attempt"
+    ]
+    assert len(attempts) == 2
+    failed, recovered = attempts
+    assert getattr(failed, "attempt", None) == 1
+    assert getattr(failed, "outcome", None) == "http_error"
+    assert getattr(failed, "status", None) == 500
+    assert getattr(failed, "error_kind", None) == "ProviderHTTPError"
+    assert getattr(failed, "ttft_ms", "missing") is None
+    assert getattr(failed, "duration_ms", -1) >= 0
+    assert getattr(failed, "queue_wait_ms", -1) >= 0
+    assert getattr(recovered, "attempt", None) == 2
+    assert getattr(recovered, "outcome", None) == "ok"
+    assert getattr(recovered, "ttft_ms", None) is not None
+    assert getattr(recovered, "status", "missing") is None
+    assert getattr(recovered, "error_kind", "missing") is None
+    for record in caplog.records:
+        assert secret not in record.getMessage()
+        for value in record.__dict__.values():
+            assert secret not in str(value)
+
+
+async def test_attempt_logs_separate_queue_wait_from_provider_wait(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    now = [0.0]
+
+    def monotonic() -> float:
+        return now[0]
+
+    async def sleep(delay: float) -> None:
+        now[0] += delay
+
+    class TimedClient:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def stream_chat(
+            self, spec: ProviderSpec, model: str, request: ChatRequest
+        ) -> AsyncGenerator[StreamEvent, None]:
+            _ = spec, model, request
+            self.calls += 1
+            if self.calls == 1:
+                raise ProviderHTTPError("gemini", 429, "slow down", retry_after=2)
+            now[0] += 0.5
+            yield text("ok")
+
+        async def probe(self, spec: ProviderSpec, model: str) -> None:
+            return None
+
+    registry = registry_of({"gemini": provider_spec("gemini")})
+    router = LlmRouter(
+        client=TimedClient(),
+        registry=registry,
+        limiter=RateLimiter(registry.models),
+        health=HealthRegistry(),
+        config=RouterConfig(
+            max_attempts=1,
+            backoff_base_seconds=0.0,
+            backoff_max_seconds=0.0,
+            max_rate_limit_retries=2,
+            max_queue_wait_seconds=30.0,
+        ),
+        sleep=sleep,
+        rng=lambda: 0.0,
+        monotonic=monotonic,
+    )
+
+    with caplog.at_level(logging.INFO, logger="destinies.llm.router"):
+        await _drain(router)
+
+    attempts = [
+        record for record in caplog.records if getattr(record, "event", None) == "llm_attempt"
+    ]
+    assert [getattr(record, "attempt", None) for record in attempts] == [1, 2]
+    assert getattr(attempts[0], "outcome", None) == "http_error"
+    assert getattr(attempts[0], "queue_wait_ms", None) == 0
+    assert getattr(attempts[0], "status", None) == 429
+    assert getattr(attempts[1], "outcome", None) == "ok"
+    assert getattr(attempts[1], "queue_wait_ms", None) == 2_000
+    assert getattr(attempts[1], "ttft_ms", None) == 500
+    assert getattr(attempts[1], "duration_ms", None) == 500

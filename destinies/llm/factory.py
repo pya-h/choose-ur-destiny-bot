@@ -71,7 +71,10 @@ def build_stack(settings: Settings, *, registry: ModelRegistry | None = None) ->
         total_timeout=settings.llm_total_timeout_seconds,
         probe_timeout=settings.health_probe_timeout_seconds,
     )
-    health = HealthRegistry(ttl_seconds=settings.health_cache_seconds)
+    health = HealthRegistry(
+        ttl_seconds=settings.health_cache_seconds,
+        unreachable_cooldown_seconds=settings.health_unreachable_cooldown_seconds,
+    )
     router = build_router_with(
         client=client,
         registry=registry,

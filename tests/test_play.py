@@ -839,6 +839,12 @@ async def test_deliver_turn_timeout_finalizes_with_timeout_footer_and_unlocks(
     assert getattr(record, "user_id", None) == 1
     assert getattr(record, "last_event", None) == "TextDelta"
     assert getattr(record, "elapsed_seconds", 0) >= 0
+    finished = next(
+        item for item in caplog.records if getattr(item, "event", None) == "turn_finished"
+    )
+    assert getattr(finished, "outcome", None) == "timeout"
+    assert getattr(finished, "persisted", None) is False
+    assert getattr(finished, "finalize_ms", -1) >= 0
 
     next_message, _ = make_message()
 
@@ -947,6 +953,84 @@ async def test_deliver_timeout_leaves_the_story_unchanged(
     stored = await repository.get_story(1, "s1")
     assert stored is not None
     assert stored.turn_count == 2
+
+
+async def test_turn_finished_logs_timing_queue_wait_and_model(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    transport = FakeTransport()
+    _patch_transport(monkeypatch, transport)
+    message, _sent = make_message()
+
+    async def run(sink: object) -> TurnResult:
+        await sink(TextDelta("Hello world"))  # type: ignore[operator]
+        return replace(_result(), queue_wait_ms=1_234)
+
+    with caplog.at_level(logging.INFO, logger="destinies.bot.routers.play"):
+        result = await play._deliver(  # pyright: ignore[reportPrivateUsage]
+            message,
+            run,  # type: ignore[arg-type]
+            translator=TR,
+            session=PlaySession(),
+            bot=cast("Bot", object()),
+            user_id=1,
+            stream_mode=StreamMode.EDIT,
+        )
+
+    assert result is not None
+    record = next(
+        item for item in caplog.records if getattr(item, "event", None) == "turn_finished"
+    )
+    assert getattr(record, "user_id", None) == 1
+    assert getattr(record, "persisted", None) is True
+    assert getattr(record, "outcome", None) == "ok"
+    assert getattr(record, "queue_wait_ms", None) == 1_234
+    assert getattr(record, "provider", None) == "fake"
+    assert getattr(record, "model", None) == "scripted"
+    assert getattr(record, "duration_ms", -1) >= 0
+    assert getattr(record, "finalize_ms", -1) >= 0
+
+
+async def test_turn_finished_error_logs_do_not_include_provider_secret(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    transport = FakeTransport()
+    _patch_transport(monkeypatch, transport)
+    message, _sent = make_message()
+    secret = "sk-test-secret-value-67890"
+
+    async def run(sink: object) -> TurnResult:
+        await sink(TextDelta("Partial."))  # type: ignore[operator]
+        return replace(
+            _result(persisted=False),
+            answering_model=None,
+            fallback_from=None,
+            error=f"provider failed with api_key={secret}",
+        )
+
+    with caplog.at_level(logging.INFO, logger="destinies.bot.routers.play"):
+        await play._deliver(  # pyright: ignore[reportPrivateUsage]
+            message,
+            run,  # type: ignore[arg-type]
+            translator=TR,
+            session=PlaySession(),
+            bot=cast("Bot", object()),
+            user_id=1,
+            stream_mode=StreamMode.EDIT,
+        )
+
+    record = next(
+        item for item in caplog.records if getattr(item, "event", None) == "turn_finished"
+    )
+    assert getattr(record, "outcome", None) == "error"
+    assert getattr(record, "persisted", None) is False
+    assert getattr(record, "queue_wait_ms", "missing") is None
+    assert getattr(record, "provider", "missing") is None
+    assert getattr(record, "model", "missing") is None
+    for item in caplog.records:
+        assert secret not in item.getMessage()
+        for value in item.__dict__.values():
+            assert secret not in str(value)
 
 
 async def test_deliver_renders_waiting_status_without_leaking_into_final_prose(

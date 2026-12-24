@@ -34,6 +34,34 @@ def test_json_formatter_keeps_structured_fields() -> None:
     assert payload["logger"] == "destinies.test"
 
 
+def test_json_formatter_keeps_flat_timing_fields() -> None:
+    rendered = JsonFormatter().format(
+        _record(
+            "llm attempt",
+            event="llm_attempt",
+            provider="gemini",
+            model="flash",
+            attempt=2,
+            outcome="http_error",
+            queue_wait_ms=120,
+            ttft_ms=None,
+            duration_ms=450,
+            status=429,
+            error_kind="ProviderHTTPError",
+        )
+    )
+    payload = json.loads(rendered)
+
+    assert payload["event"] == "llm_attempt"
+    assert payload["attempt"] == 2
+    assert payload["outcome"] == "http_error"
+    assert payload["queue_wait_ms"] == 120
+    assert payload["ttft_ms"] is None
+    assert payload["duration_ms"] == 450
+    assert payload["status"] == 429
+    assert payload["error_kind"] == "ProviderHTTPError"
+
+
 def test_json_formatter_includes_exception() -> None:
     try:
         raise RuntimeError("boom")

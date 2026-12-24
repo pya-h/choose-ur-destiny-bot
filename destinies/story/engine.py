@@ -92,6 +92,7 @@ class TurnResult:
     persisted: bool
     error: str | None = None
     state_changed: bool = False
+    queue_wait_ms: int | None = None
 
     @property
     def finished(self) -> bool:
@@ -104,6 +105,7 @@ class _Generation:
     answering_model: ProviderModel | None
     fallback_from: ProviderModel | None
     error: str | None
+    queue_wait_ms: int | None = None
 
 
 class UndoUnavailableError(Exception):
@@ -491,12 +493,14 @@ class StoryEngine:
         parser = MetaParser()
         answering: ProviderModel | None = None
         fallback_from: ProviderModel | None = None
+        queue_wait_ms: int | None = None
         try:
             async with contextlib.aclosing(self._router.stream(request, preferred)) as events:
                 async for event in events:
                     if isinstance(event, StreamStarted):
                         answering = event.provider
                         fallback_from = event.fallback_from
+                        queue_wait_ms = event.queue_wait_ms
                         await on_event(event)
                     elif isinstance(event, StreamStatus):
                         await on_event(event)
@@ -507,13 +511,17 @@ class StoryEngine:
                     else:
                         await on_event(event)
         except ProviderRefusalError:
-            return _Generation(parser.finalize(), answering, fallback_from, REFUSAL_MESSAGE)
+            return _Generation(
+                parser.finalize(), answering, fallback_from, REFUSAL_MESSAGE, queue_wait_ms
+            )
         except ProviderHTTPError as error:
             message = REFUSAL_MESSAGE if error.fallback_blocked else str(error)
-            return _Generation(parser.finalize(), answering, fallback_from, message)
+            return _Generation(parser.finalize(), answering, fallback_from, message, queue_wait_ms)
         except LlmError as error:
-            return _Generation(parser.finalize(), answering, fallback_from, str(error))
-        return _Generation(parser.finalize(), answering, fallback_from, None)
+            return _Generation(
+                parser.finalize(), answering, fallback_from, str(error), queue_wait_ms
+            )
+        return _Generation(parser.finalize(), answering, fallback_from, None, queue_wait_ms)
 
     @staticmethod
     def _result(
@@ -534,6 +542,7 @@ class StoryEngine:
             persisted=persisted,
             error=generation.error,
             state_changed=state_changed,
+            queue_wait_ms=generation.queue_wait_ms,
         )
 
 
